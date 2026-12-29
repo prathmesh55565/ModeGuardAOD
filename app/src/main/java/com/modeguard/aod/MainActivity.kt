@@ -21,6 +21,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var ringerText: TextView
+    private lateinit var planText: TextView
+    private lateinit var subscriptionManager: SubscriptionManager
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -56,8 +58,22 @@ class MainActivity : AppCompatActivity() {
             text = "Service idle"
             textSize = 14f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 32)
+            setPadding(0, 0, 0, 16)
         }
+
+        planText = TextView(this).apply {
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 24)
+        }
+
+        subscriptionManager = SubscriptionManager(this) {
+            runOnUiThread {
+                planText.text = subscriptionManager.getStatusLabel()
+            }
+        }
+        subscriptionManager.connectBilling()
+        planText.text = subscriptionManager.getStatusLabel()
 
         val startButton = Button(this).apply {
             text = "Start Screen-Off Monitor"
@@ -79,12 +95,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val subscribeButton = Button(this).apply {
+            text = "Subscribe (₹20 / year)"
+            setOnClickListener {
+                val launched = subscriptionManager.launchSubscribeFlow(this@MainActivity)
+                if (!launched) {
+                    statusText.text = "Play Billing unavailable in debug/sideloaded build. Configure '${SubscriptionManager.PRODUCT_ID_YEARLY}' in Play Console."
+                }
+            }
+        }
+
         root.addView(title)
         root.addView(ringerText)
         root.addView(statusText)
+        root.addView(planText)
         root.addView(startButton)
         root.addView(stopButton)
         root.addView(previewButton)
+        root.addView(subscribeButton)
 
         setContentView(root)
     }
@@ -102,6 +130,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensurePermissionAndStart() {
+        if (!subscriptionManager.hasAccess()) {
+            statusText.text = "Your 3-day free trial has ended. Subscribe for ₹20/year to continue."
+            return
+        }
+
         if (!Settings.canDrawOverlays(this)) {
             statusText.text = "Please allow 'Display over other apps' so AOD works from outside the app."
             val intent = Intent(
@@ -130,5 +163,10 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(this, ScreenMonitorService::class.java)
         ContextCompat.startForegroundService(this, intent)
         statusText.text = "Monitoring ACTION_SCREEN_OFF"
+    }
+
+    override fun onDestroy() {
+        subscriptionManager.destroy()
+        super.onDestroy()
     }
 }

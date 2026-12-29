@@ -18,38 +18,22 @@ class SubscriptionManager(
     private val onStatusChanged: () -> Unit
 ) : PurchasesUpdatedListener {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var billingClient: BillingClient? = null
     private var yearlyProductDetails: ProductDetails? = null
 
     init {
-        if (!prefs.contains(KEY_TRIAL_START_MS)) {
-            prefs.edit().putLong(KEY_TRIAL_START_MS, System.currentTimeMillis()).apply()
-        }
+        ModeGuardPrefs.ensureTrialInitialized(context)
     }
 
-    fun isSubscribed(): Boolean = prefs.getBoolean(KEY_IS_SUBSCRIBED, false)
+    fun isSubscribed(): Boolean = ModeGuardPrefs.isSubscribed(context)
 
-    fun isTrialActive(): Boolean {
-        val start = prefs.getLong(KEY_TRIAL_START_MS, System.currentTimeMillis())
-        return (System.currentTimeMillis() - start) < TRIAL_DURATION_MS
-    }
+    fun isTrialActive(): Boolean = ModeGuardPrefs.isTrialActive(context)
 
-    fun remainingTrialDays(): Int {
-        val start = prefs.getLong(KEY_TRIAL_START_MS, System.currentTimeMillis())
-        val remainingMs = (TRIAL_DURATION_MS - (System.currentTimeMillis() - start)).coerceAtLeast(0L)
-        return ((remainingMs + DAY_MS - 1) / DAY_MS).toInt()
-    }
+    fun remainingTrialDays(): Int = ModeGuardPrefs.remainingTrialDays(context)
 
-    fun hasAccess(): Boolean = isSubscribed() || isTrialActive()
+    fun hasAccess(): Boolean = ModeGuardPrefs.hasAccess(context)
 
-    fun getStatusLabel(): String {
-        return when {
-            isSubscribed() -> "Pro Active (₹20/year)"
-            isTrialActive() -> "3-Day Free Trial (${remainingTrialDays()}d left) • Then ₹20/year"
-            else -> "Trial Expired • Subscribe for ₹20/year"
-        }
-    }
+    fun getStatusLabel(): String = ModeGuardPrefs.getPlanStatusLabel(context)
 
     fun connectBilling() {
         val client = BillingClient.newBuilder(context)
@@ -83,7 +67,7 @@ class SubscriptionManager(
                     it.purchaseState == Purchase.PurchaseState.PURCHASED &&
                         it.products.contains(PRODUCT_ID_YEARLY)
                 }
-                prefs.edit().putBoolean(KEY_IS_SUBSCRIBED, active).apply()
+                ModeGuardPrefs.setSubscribed(context, active)
                 purchases.filter {
                     it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isAcknowledged
                 }.forEach { acknowledgePurchase(it) }
@@ -134,7 +118,7 @@ class SubscriptionManager(
                 if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED &&
                     purchase.products.contains(PRODUCT_ID_YEARLY)
                 ) {
-                    prefs.edit().putBoolean(KEY_IS_SUBSCRIBED, true).apply()
+                    ModeGuardPrefs.setSubscribed(context, true)
                     if (!purchase.isAcknowledged) {
                         acknowledgePurchase(purchase)
                     }
@@ -158,10 +142,5 @@ class SubscriptionManager(
 
     companion object {
         const val PRODUCT_ID_YEARLY = "modeguard_yearly_20inr"
-        private const val PREFS_NAME = "modeguard_billing_prefs"
-        private const val KEY_TRIAL_START_MS = "trial_start_ms"
-        private const val KEY_IS_SUBSCRIBED = "is_subscribed"
-        private const val DAY_MS = 24L * 60L * 60L * 1000L
-        private const val TRIAL_DURATION_MS = 3L * DAY_MS
     }
 }

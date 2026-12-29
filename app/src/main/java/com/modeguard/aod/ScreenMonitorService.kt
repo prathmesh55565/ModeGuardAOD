@@ -3,15 +3,18 @@ package com.modeguard.aod
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 class ScreenMonitorService : Service() {
 
@@ -20,21 +23,33 @@ class ScreenMonitorService : Service() {
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastTriggerElapsedMs < cooldownMs) {
-                    return
-                }
-                lastTriggerElapsedMs = now
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    if (!ModeGuardPrefs.isAodEnabled(context)) return
+                    if (!ModeGuardPrefs.hasAccess(context)) return
 
-                val overlayIntent = Intent(context, AodModeOverlayActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_NO_ANIMATION
-                    )
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastTriggerElapsedMs < cooldownMs) return
+                    lastTriggerElapsedMs = now
+
+                    val overlayIntent = Intent(context, AodModeOverlayActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_NO_ANIMATION
+                        )
+                    }
+                    try {
+                        context.startActivity(overlayIntent)
+                    } catch (_: Exception) {
+                    }
                 }
-                context.startActivity(overlayIntent)
+
+                AudioManager.RINGER_MODE_CHANGED_ACTION,
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                    updateNotification()
+                    ModeGuardWidgetProvider.refreshAll(context)
+                }
             }
         }
     }
@@ -43,19 +58,41 @@ class ScreenMonitorService : Service() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
-        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        ModeGuardPrefs.setMonitorRunning(this, true)
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            screenOffReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        updateNotification()
         return START_STICKY
     }
 
     override fun onDestroy() {
-        unregisterReceiver(screenOffReceiver)
+        ModeGuardPrefs.setMonitorRunning(this, false)
+        try {
+            unregisterReceiver(screenOffReceiver)
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun updateNotification() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, buildNotification())
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -72,10 +109,31 @@ class ScreenMonitorService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val mode = DndController.getCurrentMode(this)
+        val modeText = when (mode) {
+            GuardMode.RING -> "RING"
+            GuardMode.VIBRATE -> "VIBRATE"
+            GuardMode.SILENT -> "SILENT"
+            GuardMode.TOTAL_DND -> "TOTAL SILENT DND"
+        }
+        val vipSuffix = when {
+            !ModeGuardPrefs.isVipEnabled(this) -> "VIP off"
+            mode == GuardMode.TOTAL_DND && !ModeGuardPrefs.isVipBypassTotalSilent(this) -> "All muted"
+            else -> "VIP active"
+        }
+
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("ModeGuard AOD Active")
-            .setContentText("Shows ringer mode for 10s when screen turns off")
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode)
+            .setContentTitle("ModeGuard AOD • $modeText")
+            .setContentText("10s AOD ready • $vipSuffix")
+            .setSmallIcon(R.drawable.ic_shield)
+            .setContentIntent(openIntent)
             .setOngoing(true)
             .build()
     }

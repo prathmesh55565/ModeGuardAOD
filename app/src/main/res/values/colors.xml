@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_amoled">#FF06080D</color>
+    <color name="bg_pure_black">#FF000000</color>
+    <color name="surface_card">#FF10151F</color>
+    <color name="surface_elevated">#FF182030</color>
+    <color name="surface_stroke">#FF253047</color>
+
+    <color name="text_primary">#FFF8FAFC</color>
+    <color name="text_secondary">#FF94A3B8</color>
+    <color name="text_muted">#FF64748B</color>
+
+    <color name="accent_brand">#FF38BDF8</color>
+    <color name="accent_brand_soft">#2238BDF8</color>
+    <color name="pro_gold">#FFF59E0B</color>
+    <color name="pro_gold_soft">#26F59E0B</color>
+
+    <color name="mode_ring">#FF34D399</color>
+    <color name="mode_ring_soft">#2434D399</color>
+    <color name="mode_vibrate">#FFFBBF24</color>
+    <color name="mode_vibrate_soft">#24FBBF24</color>
+    <color name="mode_silent">#FFF87171</color>
+    <color name="mode_silent_soft">#24F87171</color>
+    <color name="mode_dnd">#FFA78BFA</color>
+    <color name="mode_dnd_soft">#28A78BFA</color>
+
+    <color name="danger">#FFEF4444</color>
+    <color name="success">#FF22C55E</color>
+</resources>

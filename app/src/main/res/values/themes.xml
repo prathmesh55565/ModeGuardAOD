@@ -1,9 +1,18 @@
 <resources>
-    <style name="Theme.ModeGuardAOD" parent="Theme.Material3.DayNight.NoActionBar" />
+    <style name="Theme.ModeGuardAOD" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/accent_brand</item>
+        <item name="colorOnPrimary">@color/bg_amoled</item>
+        <item name="colorSecondary">@color/mode_dnd</item>
+        <item name="android:windowBackground">@color/bg_amoled</item>
+        <item name="android:statusBarColor">@color/bg_amoled</item>
+        <item name="android:navigationBarColor">@color/bg_amoled</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+    </style>
 
     <style name="Theme.ModeGuardAOD.Overlay" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
-        <item name="android:statusBarColor">@android:color/black</item>
-        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:windowBackground">@color/bg_pure_black</item>
+        <item name="android:statusBarColor">@color/bg_pure_black</item>
+        <item name="android:navigationBarColor">@color/bg_pure_black</item>
     </style>
 </resources>

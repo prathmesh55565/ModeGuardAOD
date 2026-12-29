@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">ModeGuard AOD</string>
+    <string name="widget_description">Quickly switch between Ring, Vibrate, Silent, and Total Silent DND, and view VIP call protection status.</string>
+    <string name="mode_ring">RING</string>
+    <string name="mode_vibrate">VIBRATE</string>
+    <string name="mode_silent">SILENT</string>
+    <string name="mode_total_dnd">TOTAL DND</string>
 </resources>

@@ -64,7 +64,7 @@ object ModeGuardPrefs {
     fun getPlanStatusLabel(context: Context): String {
         return when {
             isSubscribed(context) -> "Pro Active (₹20/year)"
-            isTrialActive(context) -> "3-Day Free Trial • ${remainingTrialDays()}d left"
+            isTrialActive(context) -> "3-Day Free Trial • ${remainingTrialDays(context)}d left"
             else -> "Trial Expired • ₹20/year to unlock"
         }
     }

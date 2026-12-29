@@ -1,0 +1,122 @@
+package com.modeguard.aod
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var statusText: TextView
+    private lateinit var ringerText: TextView
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                startMonitorService()
+            } else {
+                statusText.text = "Notification permission denied. Service cannot run in foreground."
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(48, 48, 48, 48)
+        }
+
+        val title = TextView(this).apply {
+            text = "ModeGuard AOD"
+            textSize = 26f
+            gravity = Gravity.CENTER
+        }
+
+        ringerText = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(0, 24, 0, 24)
+        }
+
+        statusText = TextView(this).apply {
+            text = "Service idle"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 32)
+        }
+
+        val startButton = Button(this).apply {
+            text = "Start Screen-Off Monitor"
+            setOnClickListener { ensurePermissionAndStart() }
+        }
+
+        val stopButton = Button(this).apply {
+            text = "Stop Monitor"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, ScreenMonitorService::class.java))
+                statusText.text = "Service stopped"
+            }
+        }
+
+        val previewButton = Button(this).apply {
+            text = "Preview 10s AOD Overlay"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, AodModeOverlayActivity::class.java))
+            }
+        }
+
+        root.addView(title)
+        root.addView(ringerText)
+        root.addView(statusText)
+        root.addView(startButton)
+        root.addView(stopButton)
+        root.addView(previewButton)
+
+        setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val modeLabel = when (audioManager.ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> "SILENT"
+            AudioManager.RINGER_MODE_VIBRATE -> "VIBRATE"
+            AudioManager.RINGER_MODE_NORMAL -> "RING"
+            else -> "UNKNOWN"
+        }
+        ringerText.text = "Current Ringer Mode: $modeLabel"
+    }
+
+    private fun ensurePermissionAndStart() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        startMonitorService()
+    }
+
+    private fun startMonitorService() {
+        val intent = Intent(this, ScreenMonitorService::class.java)
+        ContextCompat.startForegroundService(this, intent)
+        statusText.text = "Monitoring ACTION_SCREEN_OFF"
+    }
+}

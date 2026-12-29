@@ -320,7 +320,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<MaterialButton>(R.id.btn_test_vip_alarm).setOnClickListener {
             VipAlertPlayer.startAlert(this, "Test VIP", isTest = true, maxDurationMs = 5_000L)
-            toast("Playing 5-second VIP alarm override test")
+            toast("Playing your original phone ringtone (5s test)")
         }
 
         // Widget pin
@@ -553,6 +553,8 @@ class MainActivity : AppCompatActivity() {
             return false
         }
         refreshModeUi()
+        btnModeRing.postDelayed({ refreshModeUi() }, 200L)
+        btnModeRing.postDelayed({ refreshModeUi() }, 500L)
         return true
     }
 

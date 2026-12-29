@@ -6,6 +6,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.widget.RemoteViews
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -24,28 +27,47 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
+        val appCtx = context.applicationContext
         when (intent.action) {
-            ACTION_SET_RING -> applyMode(context, GuardMode.RING)
-            ACTION_SET_VIBRATE -> applyMode(context, GuardMode.VIBRATE)
-            ACTION_SET_SILENT -> applyMode(context, GuardMode.SILENT)
+            ACTION_SET_RING -> applyModeWithAsyncVerify(appCtx, GuardMode.RING)
+            ACTION_SET_VIBRATE -> applyModeWithAsyncVerify(appCtx, GuardMode.VIBRATE)
+            ACTION_SET_SILENT -> applyModeWithAsyncVerify(appCtx, GuardMode.SILENT)
             ACTION_TOGGLE_TOTAL_DND -> {
-                if (!ModeGuardPrefs.hasAccess(context)) {
-                    openMainActivity(context, "Subscribe (₹20/yr) to use Total Silent DND")
+                if (!ModeGuardPrefs.hasAccess(appCtx)) {
+                    openMainActivity(appCtx, "Subscribe (₹20/yr) to use Total Silent DND")
                     return
                 }
-                val current = DndController.getCurrentMode(context)
+                val current = DndController.getCurrentMode(appCtx)
                 val target = if (current == GuardMode.TOTAL_DND) GuardMode.RING else GuardMode.TOTAL_DND
-                applyMode(context, target)
+                applyModeWithAsyncVerify(appCtx, target)
+            }
+            ACTION_REFRESH -> {
+                refreshAll(appCtx)
             }
         }
     }
 
-    private fun applyMode(context: Context, mode: GuardMode) {
-        val ok = DndController.setMode(context, mode)
+    private fun applyModeWithAsyncVerify(appCtx: Context, mode: GuardMode) {
+        val pendingResult = goAsync()
+        val ok = DndController.setMode(appCtx, mode)
         if (!ok) {
-            openMainActivity(context, "Grant Do Not Disturb access for Silent / Total DND")
+            openMainActivity(appCtx, "Grant Do Not Disturb access for Silent / Total DND")
+            pendingResult.finish()
+            return
         }
-        refreshAll(context)
+
+        // Wait briefly inside goAsync() so Android finishes async DND/ringer transitions
+        // before re-reading the real system state onto the home screen widget.
+        mainHandler.postDelayed({
+            try {
+                refreshAll(appCtx)
+            } finally {
+                try {
+                    pendingResult.finish()
+                } catch (_: Exception) {
+                }
+            }
+        }, 650L)
     }
 
     private fun openMainActivity(context: Context, message: String) {
@@ -61,22 +83,32 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         const val ACTION_SET_VIBRATE = "com.modeguard.aod.widget.SET_VIBRATE"
         const val ACTION_SET_SILENT = "com.modeguard.aod.widget.SET_SILENT"
         const val ACTION_TOGGLE_TOTAL_DND = "com.modeguard.aod.widget.TOGGLE_TOTAL_DND"
+        const val ACTION_REFRESH = "com.modeguard.aod.widget.REFRESH"
 
-        fun refreshAll(context: Context) {
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun refreshAll(context: Context, overrideMode: GuardMode? = null) {
             val appCtx = context.applicationContext
             val manager = AppWidgetManager.getInstance(appCtx)
             val component = ComponentName(appCtx, ModeGuardWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
-            val views = buildViews(appCtx)
+            val views = buildViews(appCtx, overrideMode)
             for (id in ids) {
                 manager.updateAppWidget(id, views)
             }
         }
 
-        private fun buildViews(context: Context): RemoteViews {
+        fun refreshAllDelayed(context: Context) {
+            val appCtx = context.applicationContext
+            mainHandler.postDelayed({ refreshAll(appCtx) }, 220L)
+            mainHandler.postDelayed({ refreshAll(appCtx) }, 550L)
+            mainHandler.postDelayed({ refreshAll(appCtx) }, 1000L)
+        }
+
+        private fun buildViews(context: Context, overrideMode: GuardMode? = null): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_modeguard)
-            val mode = DndController.getCurrentMode(context)
+            val mode = overrideMode ?: DndController.getCurrentMode(context)
             val hasAccess = ModeGuardPrefs.hasAccess(context)
             val vipEnabled = ModeGuardPrefs.isVipEnabled(context)
             val vipBypassTotal = ModeGuardPrefs.isVipBypassTotalSilent(context)
@@ -155,11 +187,13 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
                 inactiveColor
             )
 
-            // Click actions
+            // Click actions with explicit component + unique data URI so launchers never conflate buttons
             val openAppIntent = PendingIntent.getActivity(
                 context,
                 100,
-                Intent(context, MainActivity::class.java),
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.widget_header, openAppIntent)
@@ -194,6 +228,8 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         private fun broadcastIntent(context: Context, action: String, requestCode: Int): PendingIntent {
             val intent = Intent(context, ModeGuardWidgetProvider::class.java).apply {
                 this.action = action
+                component = ComponentName(context, ModeGuardWidgetProvider::class.java)
+                data = Uri.parse("modeguard://widget/$action")
             }
             return PendingIntent.getBroadcast(
                 context,

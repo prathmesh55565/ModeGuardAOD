@@ -25,6 +25,7 @@ class ScreenMonitorService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    ModeGuardWidgetProvider.refreshAll(context)
                     if (!ModeGuardPrefs.isAodEnabled(context)) return
                     if (!ModeGuardPrefs.hasAccess(context)) return
 
@@ -36,6 +37,7 @@ class ScreenMonitorService : Service() {
                         addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or
                                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
                                 Intent.FLAG_ACTIVITY_NO_ANIMATION
                         )
                     }
@@ -45,10 +47,13 @@ class ScreenMonitorService : Service() {
                     }
                 }
 
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT,
                 AudioManager.RINGER_MODE_CHANGED_ACTION,
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                     updateNotification()
                     ModeGuardWidgetProvider.refreshAll(context)
+                    ModeGuardWidgetProvider.refreshAllDelayed(context)
                 }
             }
         }
@@ -62,6 +67,8 @@ class ScreenMonitorService : Service() {
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
         }
@@ -75,6 +82,7 @@ class ScreenMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         updateNotification()
+        ModeGuardWidgetProvider.refreshAll(this)
         return START_STICKY
     }
 

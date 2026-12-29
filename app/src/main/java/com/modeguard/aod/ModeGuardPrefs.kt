@@ -24,11 +24,14 @@ object ModeGuardPrefs {
     private const val KEY_LAST_CALL_NUMBER = "last_call_number"
     private const val KEY_LAST_CALL_TIME_MS = "last_call_time_ms"
     private const val KEY_PREV_FILTER = "prev_interruption_filter"
+    private const val KEY_SAVED_RING_VOL = "saved_ring_vol"
+    private const val KEY_SAVED_ALARM_VOL = "saved_alarm_vol"
 
     private const val DAY_MS = 24L * 60L * 60L * 1000L
     private const val TRIAL_DURATION_MS = 3L * DAY_MS
     private const val REPEAT_CALL_WINDOW_MS = 3L * 60L * 1000L
     const val NO_SAVED_FILTER = -1
+    const val NO_SAVED_VOLUME = -1
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -107,6 +110,18 @@ object ModeGuardPrefs {
         prefs(context).getInt(KEY_PREV_FILTER, NO_SAVED_FILTER)
     fun setSavedPreviousFilter(context: Context, filter: Int) {
         prefs(context).edit().putInt(KEY_PREV_FILTER, filter).apply()
+    }
+
+    fun getSavedRingVolume(context: Context): Int =
+        prefs(context).getInt(KEY_SAVED_RING_VOL, NO_SAVED_VOLUME)
+    fun setSavedRingVolume(context: Context, volume: Int) {
+        prefs(context).edit().putInt(KEY_SAVED_RING_VOL, volume).apply()
+    }
+
+    fun getSavedAlarmVolume(context: Context): Int =
+        prefs(context).getInt(KEY_SAVED_ALARM_VOL, NO_SAVED_VOLUME)
+    fun setSavedAlarmVolume(context: Context, volume: Int) {
+        prefs(context).edit().putInt(KEY_SAVED_ALARM_VOL, volume).apply()
     }
 
     fun getVipContacts(context: Context): List<VipContact> {

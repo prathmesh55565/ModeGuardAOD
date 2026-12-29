@@ -1,7 +1,13 @@
 package com.modeguard.aod
 
 import android.animation.ObjectAnimator
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,7 +29,22 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoDismissRunnable = Runnable { finish() }
+    private val delayedRefresh1 = Runnable { renderCurrentMode() }
+    private val delayedRefresh2 = Runnable { renderCurrentMode() }
     private var progressAnimator: ObjectAnimator? = null
+    private var receiverRegistered = false
+
+    private lateinit var content: LinearLayout
+    private lateinit var modeIcon: ImageView
+    private lateinit var modeLabel: TextView
+    private lateinit var vipStatus: TextView
+    private lateinit var progressBar: ProgressBar
+
+    private val liveModeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            renderCurrentMode()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,12 +68,82 @@ class AodModeOverlayActivity : AppCompatActivity() {
         setContentView(R.layout.activity_aod_overlay)
 
         val root = findViewById<View>(R.id.aod_root)
-        val content = findViewById<LinearLayout>(R.id.aod_content)
-        val modeIcon = findViewById<ImageView>(R.id.aod_mode_icon)
-        val modeLabel = findViewById<TextView>(R.id.aod_mode_label)
-        val vipStatus = findViewById<TextView>(R.id.aod_vip_status)
-        val progressBar = findViewById<ProgressBar>(R.id.aod_progress)
+        content = findViewById(R.id.aod_content)
+        modeIcon = findViewById(R.id.aod_mode_icon)
+        modeLabel = findViewById(R.id.aod_mode_label)
+        vipStatus = findViewById(R.id.aod_vip_status)
+        progressBar = findViewById(R.id.aod_progress)
 
+        root.setOnClickListener { finish() }
+        hideSystemBars()
+
+        refreshAndRestartTimer()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        hideSystemBars()
+        refreshAndRestartTimer()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!receiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                liveModeReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            receiverRegistered = true
+        }
+        renderCurrentMode()
+        handler.removeCallbacks(delayedRefresh1)
+        handler.removeCallbacks(delayedRefresh2)
+        handler.postDelayed(delayedRefresh1, 180L)
+        handler.postDelayed(delayedRefresh2, 480L)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(delayedRefresh1)
+        handler.removeCallbacks(delayedRefresh2)
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(liveModeReceiver)
+            } catch (_: Exception) {
+            }
+            receiverRegistered = false
+        }
+        super.onPause()
+    }
+
+    private fun refreshAndRestartTimer() {
+        renderCurrentMode()
+
+        // Subtle OLED burn-in pixel shift
+        content.translationX = Random.nextInt(-22, 23).toFloat()
+        content.translationY = Random.nextInt(-42, 43).toFloat()
+        content.alpha = 0f
+        content.animate().alpha(1f).setDuration(300L).start()
+
+        progressAnimator?.cancel()
+        progressBar.progress = 100
+        progressAnimator = ObjectAnimator.ofInt(progressBar, "progress", 100, 0).apply {
+            duration = DISPLAY_DURATION_MS
+            interpolator = LinearInterpolator()
+            start()
+        }
+
+        handler.removeCallbacks(autoDismissRunnable)
+        handler.postDelayed(autoDismissRunnable, DISPLAY_DURATION_MS)
+    }
+
+    private fun renderCurrentMode() {
         val mode = DndController.getCurrentMode(this)
         val (label, iconRes, colorRes) = when (mode) {
             GuardMode.RING -> Triple("RING", R.drawable.ic_ring, R.color.mode_ring)
@@ -80,28 +171,13 @@ class AodModeOverlayActivity : AppCompatActivity() {
         }
 
         progressBar.progressTintList = ColorStateList.valueOf(accentColor)
-
-        // Subtle OLED burn-in pixel shift
-        content.translationX = Random.nextInt(-22, 23).toFloat()
-        content.translationY = Random.nextInt(-42, 43).toFloat()
-        content.alpha = 0f
-        content.animate().alpha(1f).setDuration(350L).start()
-
-        root.setOnClickListener { finish() }
-
-        hideSystemBars()
-
-        progressAnimator = ObjectAnimator.ofInt(progressBar, "progress", 100, 0).apply {
-            duration = DISPLAY_DURATION_MS
-            interpolator = LinearInterpolator()
-            start()
-        }
-        handler.postDelayed(autoDismissRunnable, DISPLAY_DURATION_MS)
     }
 
     override fun onDestroy() {
         progressAnimator?.cancel()
         handler.removeCallbacks(autoDismissRunnable)
+        handler.removeCallbacks(delayedRefresh1)
+        handler.removeCallbacks(delayedRefresh2)
         super.onDestroy()
     }
 

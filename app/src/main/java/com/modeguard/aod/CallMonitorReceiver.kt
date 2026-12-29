@@ -68,9 +68,9 @@ class CallMonitorReceiver : BroadcastReceiver() {
                 }
 
                 if (matchedVip != null) {
-                    VipAlertPlayer.startAlert(context, matchedVip.name)
+                    VipAlertPlayer.startAlert(context, matchedVip.name, incomingNumber = incomingNumber)
                 } else if (isRepeat) {
-                    VipAlertPlayer.startAlert(context, "Repeat Caller ($incomingNumber)")
+                    VipAlertPlayer.startAlert(context, "Repeat Caller ($incomingNumber)", incomingNumber = incomingNumber)
                 }
             }
         }

@@ -659,7 +659,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="40dp"
                 android:layout_marginTop="8dp"
-                android:text="Test VIP Alarm (5 sec)"
+                android:text="Test VIP Ringtone (5 sec)"
                 android:textAllCaps="false"
                 android:textColor="@color/pro_gold"
                 android:textSize="12sp"

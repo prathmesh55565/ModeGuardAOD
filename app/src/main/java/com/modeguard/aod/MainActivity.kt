@@ -15,6 +15,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.text.InputType
@@ -80,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var badgePermDnd: TextView
     private lateinit var badgePermNotifications: TextView
     private lateinit var badgePermPhone: TextView
+    private lateinit var badgePermBattery: TextView
 
     private var suppressSwitchCallbacks = false
     private var receiverRegistered = false
@@ -210,6 +212,7 @@ class MainActivity : AppCompatActivity() {
         badgePermDnd = findViewById(R.id.badge_perm_dnd)
         badgePermNotifications = findViewById(R.id.badge_perm_notifications)
         badgePermPhone = findViewById(R.id.badge_perm_phone)
+        badgePermBattery = findViewById(R.id.badge_perm_battery)
     }
 
     private fun setupListeners() {
@@ -359,6 +362,23 @@ class MainActivity : AppCompatActivity() {
                 requestPhonePermissions()
             } else {
                 toast("Phone & Call Log permissions are already enabled")
+            }
+        }
+        findViewById<View>(R.id.row_perm_battery).setOnClickListener {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            } else {
+                toast("Unrestricted battery is already enabled")
             }
         }
     }
@@ -530,6 +550,8 @@ class MainActivity : AppCompatActivity() {
         }
         setPermBadge(badgePermNotifications, notifGranted)
         setPermBadge(badgePermPhone, hasPhonePermissions())
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        setPermBadge(badgePermBattery, pm.isIgnoringBatteryOptimizations(packageName))
     }
 
     private fun setPermBadge(badge: TextView, granted: Boolean) {

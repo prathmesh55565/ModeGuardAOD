@@ -1,6 +1,7 @@
 package com.modeguard.aod
 
 import android.animation.ObjectAnimator
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -28,11 +29,12 @@ import kotlin.random.Random
 class AodModeOverlayActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private val autoDismissRunnable = Runnable { finish() }
+    private val autoDismissRunnable = Runnable { dismissAod() }
     private val delayedRefresh1 = Runnable { renderCurrentMode() }
     private val delayedRefresh2 = Runnable { renderCurrentMode() }
     private var progressAnimator: ObjectAnimator? = null
     private var receiverRegistered = false
+    private var isDismissing = false
 
     private lateinit var content: LinearLayout
     private lateinit var modeIcon: ImageView
@@ -48,17 +50,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
-        }
+        enableWakeFlags()
 
         // Keep AOD softly lit for its 10s display window.
         val lp = window.attributes
@@ -74,7 +66,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
         vipStatus = findViewById(R.id.aod_vip_status)
         progressBar = findViewById(R.id.aod_progress)
 
-        root.setOnClickListener { finish() }
+        root.setOnClickListener { dismissAod() }
         hideSystemBars()
 
         refreshAndRestartTimer()
@@ -83,12 +75,15 @@ class AodModeOverlayActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        isDismissing = false
+        enableWakeFlags()
         hideSystemBars()
         refreshAndRestartTimer()
     }
 
     override fun onResume() {
         super.onResume()
+        isCurrentlyVisible = true
         if (!receiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
@@ -110,6 +105,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        isCurrentlyVisible = false
         handler.removeCallbacks(delayedRefresh1)
         handler.removeCallbacks(delayedRefresh2)
         if (receiverRegistered) {
@@ -120,6 +116,57 @@ class AodModeOverlayActivity : AppCompatActivity() {
             receiverRegistered = false
         }
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        isCurrentlyVisible = false
+        progressAnimator?.cancel()
+        handler.removeCallbacks(autoDismissRunnable)
+        handler.removeCallbacks(delayedRefresh1)
+        handler.removeCallbacks(delayedRefresh2)
+        super.onDestroy()
+    }
+
+    private fun enableWakeFlags() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+    }
+
+    private fun disableWakeFlags() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setTurnScreenOn(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
+    }
+
+    private fun dismissAod() {
+        if (isDismissing) return
+        isDismissing = true
+        progressAnimator?.cancel()
+        handler.removeCallbacks(autoDismissRunnable)
+
+        content.animate().alpha(0f).setDuration(220L).withEndAction {
+            disableWakeFlags()
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            if (km.isKeyguardLocked) {
+                ScreenMonitorService.markAodDismissedWhileLocked()
+            }
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }.start()
     }
 
     private fun refreshAndRestartTimer() {
@@ -173,14 +220,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
         progressBar.progressTintList = ColorStateList.valueOf(accentColor)
     }
 
-    override fun onDestroy() {
-        progressAnimator?.cancel()
-        handler.removeCallbacks(autoDismissRunnable)
-        handler.removeCallbacks(delayedRefresh1)
-        handler.removeCallbacks(delayedRefresh2)
-        super.onDestroy()
-    }
-
     private fun hideSystemBars() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.let { controller ->
@@ -200,5 +239,8 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
     companion object {
         private const val DISPLAY_DURATION_MS = 10_000L
+
+        @Volatile
+        var isCurrentlyVisible = false
     }
 }

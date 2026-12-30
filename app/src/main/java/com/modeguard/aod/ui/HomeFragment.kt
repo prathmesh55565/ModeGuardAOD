@@ -182,6 +182,10 @@ class HomeFragment : Fragment(), RefreshableTab {
             am.getStreamMaxVolume(AudioManager.STREAM_ALARM) > 0
         val missing = PermissionHelper.checkAll(ctx).missingCount
 
+        val mode = DndController.getCurrentMode(ctx)
+        val systemDndStuck = (mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
+            DndController.isSystemDndActive(ctx)
+
         when {
             alarmZero -> {
                 recoveryPill.visibility = View.VISIBLE
@@ -207,6 +211,12 @@ class HomeFragment : Fragment(), RefreshableTab {
                 recoveryDot.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.mode_vibrate))
                 recoveryText.text = "$missing permission${if (missing == 1) "" else "s"} needed  ·  Review"
                 recoveryAction = { host.switchToTab(R.id.nav_setup) }
+            }
+            systemDndStuck -> {
+                recoveryPill.visibility = View.VISIBLE
+                recoveryDot.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.mode_dnd))
+                recoveryText.text = "System DND is still on  ·  Clear"
+                recoveryAction = { host.applyMode(mode) }
             }
             else -> {
                 recoveryPill.visibility = View.GONE

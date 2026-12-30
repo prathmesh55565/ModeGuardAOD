@@ -149,14 +149,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun applyMode(mode: GuardMode): Boolean {
-        val ok = DndController.setModeVerified(this, mode) { actualMode, matched ->
+        val ok = DndController.setModeVerified(this, mode, onSettled = { actualMode, matched ->
             runOnUiThread {
                 refreshActiveTab()
                 if (!matched) {
-                    toast("Couldn't switch — phone stayed on ${actualMode.name.replace('_', ' ')}")
+                    val msg = if ((mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
+                        DndController.isSystemDndActive(this)
+                    ) {
+                        "System DND stayed on — check DND schedule or alert slider"
+                    } else {
+                        "Couldn't switch — phone stayed on ${actualMode.name.replace('_', ' ')}"
+                    }
+                    toast(msg)
                 }
             }
-        }
+        })
         if (!ok) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Allow Do Not Disturb Access")
@@ -169,8 +176,8 @@ class MainActivity : AppCompatActivity() {
             return false
         }
         refreshActiveTab()
-        bottomNav.postDelayed({ refreshActiveTab() }, 240L)
-        bottomNav.postDelayed({ refreshActiveTab() }, 700L)
+        bottomNav.postDelayed({ refreshActiveTab() }, 260L)
+        bottomNav.postDelayed({ refreshActiveTab() }, 900L)
         return true
     }
 

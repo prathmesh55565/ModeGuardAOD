@@ -60,17 +60,25 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         }
 
         // Paint quick feedback only for valid permitted transitions, then always reconcile with true OS state.
-        val started = DndController.setModeVerified(appCtx, mode) { actualMode, matched ->
-            refreshAll(appCtx)
-            if (!matched) {
-                Toast.makeText(
-                    appCtx,
-                    "Couldn't switch mode — stays on ${actualMode.name.replace('_', ' ')}",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-            finishOnce()
-        }
+        val started = DndController.setModeVerified(
+            context = appCtx,
+            mode = mode,
+            onSettled = { actualMode, matched ->
+                refreshAll(appCtx)
+                if (!matched) {
+                    val msg = if ((mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
+                        DndController.isSystemDndActive(appCtx)
+                    ) {
+                        "System DND stayed on — check DND schedule or alert slider"
+                    } else {
+                        "Couldn't switch mode — stays on ${actualMode.name.replace('_', ' ')}"
+                    }
+                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                }
+                finishOnce()
+            },
+            onCancelled = { finishOnce() }
+        )
 
         if (!started) {
             refreshAll(appCtx)
@@ -83,7 +91,7 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         mainHandler.postDelayed({
             refreshAll(appCtx)
             finishOnce()
-        }, 2_200L)
+        }, 3_200L)
     }
 
     private fun openMainActivity(context: Context, message: String) {

@@ -219,9 +219,14 @@ class SetupFragment : Fragment(), RefreshableTab {
         } else {
             ""
         }
+        val lastModeDiag = AppPrefs.getLastModeSwitchDiagnostic(ctx)
         diagnosticsText.text = buildString {
             appendLine("Device: ${oemProfile.displayName} (Android ${Build.VERSION.RELEASE})")
             appendLine("Lock cue: $cueState · ${AppPrefs.getLastTriggerResult(ctx)}$lastTime")
+            appendLine("Audio/DND: ${DndController.describeState(ctx)}")
+            if (lastModeDiag.isNotBlank()) {
+                appendLine("Last mode switch: $lastModeDiag")
+            }
             append("Tip: ${oemProfile.batteryGuide}")
         }
 

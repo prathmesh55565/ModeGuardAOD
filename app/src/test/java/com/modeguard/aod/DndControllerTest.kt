@@ -110,4 +110,66 @@ class DndControllerTest {
             )
         )
     }
+
+    @Test
+    fun `silent rejects ALARMS and clears only NONE or ALARMS not PRIORITY`() {
+        assertFalse(
+            DndController.matchesTargetState(
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALARMS,
+                ringerMode = AudioManager.RINGER_MODE_SILENT,
+                target = GuardMode.SILENT,
+                totalSilentFlag = false
+            )
+        )
+        assertFalse(
+            DndController.shouldClearDndBeforeRinger(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            )
+        )
+        assertTrue(
+            DndController.shouldClearDndBeforeRinger(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_NONE
+            )
+        )
+        assertTrue(
+            DndController.shouldClearDndBeforeRinger(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALARMS
+            )
+        )
+        assertTrue(
+            DndController.shouldClearDndBeforeRinger(
+                target = GuardMode.RING,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            )
+        )
+        assertFalse(
+            DndController.shouldClearDndBeforeRinger(
+                target = GuardMode.VIBRATE,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+            )
+        )
+    }
+
+    @Test
+    fun `unknown filter is not treated as active DND and names map cleanly`() {
+        assertFalse(DndController.isSystemDndFilterOn(NotificationManager.INTERRUPTION_FILTER_ALL))
+        assertFalse(DndController.isSystemDndFilterOn(NotificationManager.INTERRUPTION_FILTER_UNKNOWN))
+        assertTrue(DndController.isSystemDndFilterOn(NotificationManager.INTERRUPTION_FILTER_PRIORITY))
+        assertTrue(DndController.isSystemDndFilterOn(NotificationManager.INTERRUPTION_FILTER_NONE))
+        assertTrue(DndController.isSystemDndFilterOn(NotificationManager.INTERRUPTION_FILTER_ALARMS))
+
+        assertTrue(
+            DndController.matchesTargetState(
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_UNKNOWN,
+                ringerMode = AudioManager.RINGER_MODE_NORMAL,
+                target = GuardMode.RING,
+                totalSilentFlag = false
+            )
+        )
+        assertTrue(DndController.filterName(NotificationManager.INTERRUPTION_FILTER_NONE) == "NONE")
+        assertTrue(DndController.ringerName(AudioManager.RINGER_MODE_SILENT) == "SILENT")
+    }
 }

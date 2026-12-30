@@ -65,6 +65,7 @@ object AppPrefs {
     // Diagnostics
     private const val KEY_LAST_TRIGGER_TIME_MS = "diag_last_trigger_ms"
     private const val KEY_LAST_TRIGGER_RESULT = "diag_last_trigger_result"
+    private const val KEY_LAST_MODE_DIAGNOSTIC = "diag_last_mode_switch"
     private const val KEY_LAST_HEALTH_SUMMARY = "diag_last_health_summary"
     private const val KEY_LAST_VOIP_NOTE_MS = "diag_last_voip_note_ms"
 
@@ -418,6 +419,15 @@ object AppPrefs {
     fun getLastTriggerTimeMs(context: Context): Long = prefs(context).getLong(KEY_LAST_TRIGGER_TIME_MS, 0L)
     fun getLastTriggerResult(context: Context): String =
         prefs(context).getString(KEY_LAST_TRIGGER_RESULT, "No triggers yet") ?: "No triggers yet"
+
+    fun recordModeSwitchDiagnostic(context: Context, result: String) {
+        prefs(context).edit()
+            .putString(KEY_LAST_MODE_DIAGNOSTIC, result)
+            .apply()
+    }
+
+    fun getLastModeSwitchDiagnostic(context: Context): String =
+        prefs(context).getString(KEY_LAST_MODE_DIAGNOSTIC, "") ?: ""
 
     fun setLastHealthSummary(context: Context, summary: String) {
         prefs(context).edit().putString(KEY_LAST_HEALTH_SUMMARY, summary).apply()

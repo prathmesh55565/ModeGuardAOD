@@ -52,7 +52,6 @@ class ScreenMonitorService : Service() {
                     }
                     updateNotification()
                     ModeGuardWidgetProvider.refreshAll(context)
-                    ModeGuardWidgetProvider.refreshAllDelayed(context)
                 }
 
                 Intent.ACTION_USER_PRESENT -> {
@@ -60,7 +59,6 @@ class ScreenMonitorService : Service() {
                     lastTriggerElapsedMs = 0L
                     updateNotification()
                     ModeGuardWidgetProvider.refreshAll(context)
-                    ModeGuardWidgetProvider.refreshAllDelayed(context)
                 }
 
                 AudioManager.RINGER_MODE_CHANGED_ACTION,

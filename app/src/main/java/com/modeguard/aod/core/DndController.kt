@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
 import java.util.concurrent.atomic.AtomicInteger
@@ -16,16 +17,27 @@ enum class GuardMode {
     TOTAL_DND
 }
 
+enum class ModeSwitchFailure {
+    NONE,
+    DND_ACCESS_DENIED,
+    SECURITY_EXCEPTION,
+    DND_FILTER_STUCK,
+    OEM_REVERT
+}
+
 object DndController {
 
+    private const val TAG = "ModeGuardDnd"
+    private const val FILTER_TO_RINGER_DELAY_MS = 160L
+    private const val VERIFY_DELAY_MS = 280L
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val applyLock = Any()
     private val switchToken = AtomicInteger(0)
     private var activeOnCancelled: (() -> Unit)? = null
 
     /**
      * Pure helper verifying BOTH interruptionFilter (DND off/on) AND ringerMode match target.
-     * Prevents false positives where ringerMode changed to RING/VIBRATE while the system DND
-     * icon remained stuck ON (INTERRUPTION_FILTER_PRIORITY / ALARMS / NONE).
      */
     fun matchesTargetState(
         interruptionFilter: Int,
@@ -58,6 +70,30 @@ object DndController {
     }
 
     /**
+     * Pure classifier returning the exact failure reason when OS state does not match target.
+     */
+    fun classifySwitchOutcome(
+        target: GuardMode,
+        interruptionFilter: Int,
+        ringerMode: Int,
+        totalSilentFlag: Boolean
+    ): ModeSwitchFailure {
+        if (matchesTargetState(interruptionFilter, ringerMode, target, totalSilentFlag)) {
+            return ModeSwitchFailure.NONE
+        }
+        return when {
+            target == GuardMode.TOTAL_DND -> ModeSwitchFailure.DND_FILTER_STUCK
+            (target == GuardMode.RING || target == GuardMode.VIBRATE) &&
+                isSystemDndFilterOn(interruptionFilter) -> ModeSwitchFailure.DND_FILTER_STUCK
+            target == GuardMode.SILENT &&
+                (interruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+                    interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS) ->
+                ModeSwitchFailure.DND_FILTER_STUCK
+            else -> ModeSwitchFailure.OEM_REVERT
+        }
+    }
+
+    /**
      * True when Android's interruption filter represents an active Do Not Disturb state
      * (ignores INTERRUPTION_FILTER_ALL and INTERRUPTION_FILTER_UNKNOWN).
      */
@@ -67,16 +103,24 @@ object DndController {
             interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS
 
     /**
-     * Determines whether we must clear the system interruption filter to ALL before applying
-     * the target ringerMode. Avoids fighting PRIORITY on OEMs that map SILENT -> PRIORITY.
+     * Determines whether we must clear the interruption filter to ALL once BEFORE applying
+     * the target ringerMode. Avoids disrupting an OEM that already mapped SILENT -> PRIORITY.
      */
-    fun shouldClearDndBeforeRinger(target: GuardMode, interruptionFilter: Int): Boolean {
+    fun shouldClearDndBeforeRinger(
+        target: GuardMode,
+        interruptionFilter: Int,
+        currentRingerMode: Int = AudioManager.RINGER_MODE_NORMAL
+    ): Boolean {
         return when (target) {
             GuardMode.TOTAL_DND -> false
             GuardMode.RING, GuardMode.VIBRATE -> isSystemDndFilterOn(interruptionFilter)
-            GuardMode.SILENT ->
-                interruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE ||
-                    interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS
+            GuardMode.SILENT -> when (interruptionFilter) {
+                NotificationManager.INTERRUPTION_FILTER_NONE,
+                NotificationManager.INTERRUPTION_FILTER_ALARMS -> true
+                NotificationManager.INTERRUPTION_FILTER_PRIORITY ->
+                    currentRingerMode != AudioManager.RINGER_MODE_SILENT
+                else -> false
+            }
         }
     }
 
@@ -116,16 +160,23 @@ object DndController {
             "ring=$ringVol/$ringMax muted=$muted dnd=$dndOk fixed=$volFixed"
     }
 
+    /**
+     * Read-only view of the true current system mode (never mutates ringer/filter state).
+     * Only caches ring volume / clears stale totalSilentDnd flag when values actually changed.
+     */
     fun getCurrentMode(context: Context): GuardMode {
         val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val filter = nm.currentInterruptionFilter
+        val ringer = am.ringerMode
 
         try {
-            if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+            if (ringer == AudioManager.RINGER_MODE_NORMAL) {
                 val vol = am.getStreamVolume(AudioManager.STREAM_RING)
-                if (vol > 0) AppPrefs.setSavedRingVolume(appCtx, vol)
+                if (vol > 0 && vol != AppPrefs.getSavedRingVolume(appCtx)) {
+                    AppPrefs.setSavedRingVolume(appCtx, vol)
+                }
             }
         } catch (_: SecurityException) {
         }
@@ -150,7 +201,7 @@ object DndController {
             return GuardMode.TOTAL_DND
         }
 
-        return when (am.ringerMode) {
+        return when (ringer) {
             AudioManager.RINGER_MODE_SILENT -> GuardMode.SILENT
             AudioManager.RINGER_MODE_VIBRATE -> GuardMode.VIBRATE
             else -> GuardMode.RING
@@ -164,19 +215,16 @@ object DndController {
     }
 
     /**
-     * 2-phase sequential mode switcher built for OEM ZenModeHelper / AudioService quirks:
+     * Single atomic mode-apply path matching the reliable legacy behavior without retry storms
+     * or STREAM_RING zero/ADJUST_MUTE hacks that bounce VIBRATE -> SILENT back to VIBRATE.
      *
-     * Phase 1 (Exiting DND -> RING / VIBRATE / SILENT):
-     *   Clear DND filter to INTERRUPTION_FILTER_ALL FIRST and wait WITHOUT touching ringerMode
-     *   or stream volumes on the same millisecond. Re-issues ALL up to 4 times (~220ms apart).
-     *   Preserves PRIORITY when targeting SILENT so OEMs that map SILENT -> PRIORITY stay silent.
-     *
-     * Phase 2 (Applying ringerMode with separated async steps):
-     *   - SILENT: try ringerMode = RINGER_MODE_SILENT alone first. If stuck, zero STREAM_RING
-     *     and WAIT 140ms before setting RINGER_MODE_SILENT (avoids AudioService bouncing to
-     *     VIBRATE). Final retry uses ADJUST_MUTE -> 140ms -> RINGER_MODE_SILENT.
-     *   - RING: set ringerMode = RINGER_MODE_NORMAL first, WAIT 120ms, then unmute & restore volume.
-     *   - VIBRATE: set ringerMode = RINGER_MODE_VIBRATE only after DND is confirmed clear.
+     * 1. Check isNotificationPolicyAccessGranted() FIRST (fails immediately with DND_ACCESS_DENIED).
+     * 2. Cancel any superseded pending verification under applyLock.
+     * 3. Apply NotificationManager DND filter (at most once) and AudioManager.ringerMode (once):
+     *    - TOTAL_DND: setInterruptionFilter(INTERRUPTION_FILTER_NONE).
+     *    - RING/VIBRATE/SILENT: clear active DND filter to ALL once (with a single 160ms handoff),
+     *      or apply ringerMode immediately when no DND clear is needed (e.g. VIBRATE -> SILENT).
+     * 4. Run ONE read-only verification check after 280ms and record exact OK / failure reason.
      */
     fun setModeVerified(
         context: Context,
@@ -190,265 +238,95 @@ object DndController {
         val dndGranted = nm.isNotificationPolicyAccessGranted
 
         val currentFilter = nm.currentInterruptionFilter
-        val currentlyInDnd = isSystemDndFilterOn(currentFilter)
-        val currentlySilent = am.ringerMode == AudioManager.RINGER_MODE_SILENT
+        val currentRinger = am.ringerMode
         val needsDndPolicy = mode == GuardMode.TOTAL_DND ||
             mode == GuardMode.SILENT ||
-            currentlyInDnd ||
-            currentlySilent
+            isSystemDndFilterOn(currentFilter) ||
+            currentRinger == AudioManager.RINGER_MODE_SILENT
 
         if (needsDndPolicy && !dndGranted) {
-            val detail = "Blocked $mode: missing DND access | ${describeState(appCtx)}"
-            ObservabilityManager.breadcrumb(appCtx, "mode_switch", detail)
-            AppPrefs.recordModeSwitchDiagnostic(appCtx, detail)
+            recordFailure(
+                appCtx = appCtx,
+                target = mode,
+                reason = ModeSwitchFailure.DND_ACCESS_DENIED,
+                actual = getCurrentMode(appCtx),
+                extra = "missing ACCESS_NOTIFICATION_POLICY"
+            )
             return false
         }
 
-        // Release any prior superseded listener (e.g. widget goAsync()) cleanly before replacing.
-        val previousCancel = activeOnCancelled
-        activeOnCancelled = onCancelled
-        val token = switchToken.incrementAndGet()
-        mainHandler.removeCallbacksAndMessages(null)
+        val previousCancel: (() -> Unit)?
+        val token: Int
+        synchronized(applyLock) {
+            previousCancel = activeOnCancelled
+            activeOnCancelled = onCancelled
+            token = switchToken.incrementAndGet()
+            mainHandler.removeCallbacksAndMessages(null)
+        }
         previousCancel?.invoke()
 
         AppPrefs.setSavedPreviousFilter(appCtx, AppPrefs.NO_SAVED_FILTER)
 
         return try {
-            if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-                val vol = am.getStreamVolume(AudioManager.STREAM_RING)
-                if (vol > 0) AppPrefs.setSavedRingVolume(appCtx, vol)
+            if (currentRinger == AudioManager.RINGER_MODE_NORMAL) {
+                val vol = safeInt { am.getStreamVolume(AudioManager.STREAM_RING) }
+                if (vol > 0 && vol != AppPrefs.getSavedRingVolume(appCtx)) {
+                    AppPrefs.setSavedRingVolume(appCtx, vol)
+                }
             }
 
             if (mode == GuardMode.TOTAL_DND) {
                 AppPrefs.setTotalSilentDnd(appCtx, true)
                 nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
-                scheduleTotalDndChecks(appCtx, nm, am, token, onSettled)
+                scheduleSingleVerify(appCtx, nm, am, mode, token, onSettled)
             } else {
                 AppPrefs.setTotalSilentDnd(appCtx, false)
-                if (shouldClearDndBeforeRinger(mode, currentFilter)) {
-                    // Phase 1: ONLY clear DND filter right now — do NOT touch ringerMode yet.
+                if (shouldClearDndBeforeRinger(mode, currentFilter, currentRinger)) {
                     nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                    waitForDndExitThenApply(appCtx, nm, am, mode, token, attempt = 1, onSettled)
+                    mainHandler.postDelayed({
+                        if (switchToken.get() != token) return@postDelayed
+                        try {
+                            applyRingerModeAtomic(appCtx, am, mode)
+                            scheduleSingleVerify(appCtx, nm, am, mode, token, onSettled)
+                        } catch (e: SecurityException) {
+                            handleSecurityException(appCtx, mode, token, e, onSettled)
+                        }
+                    }, FILTER_TO_RINGER_DELAY_MS)
                 } else {
-                    startPhase2(appCtx, nm, am, mode, token, onSettled)
+                    applyRingerModeAtomic(appCtx, am, mode)
+                    scheduleSingleVerify(appCtx, nm, am, mode, token, onSettled)
                 }
             }
             true
         } catch (e: SecurityException) {
-            val detail = "SecurityException switching to $mode | ${describeState(appCtx)}"
-            ObservabilityManager.recordNonFatal(appCtx, "mode_switch_sec", e, detail)
-            AppPrefs.recordModeSwitchDiagnostic(appCtx, detail)
-            if (switchToken.get() == token) activeOnCancelled = null
+            recordFailure(
+                appCtx = appCtx,
+                target = mode,
+                reason = ModeSwitchFailure.SECURITY_EXCEPTION,
+                actual = getCurrentMode(appCtx),
+                extra = e.message ?: e.javaClass.simpleName
+            )
+            ObservabilityManager.recordNonFatal(appCtx, "mode_switch_sec", e, "target=$mode")
+            synchronized(applyLock) {
+                if (switchToken.get() == token) activeOnCancelled = null
+            }
             false
         }
     }
 
-    private fun waitForDndExitThenApply(
-        appCtx: Context,
-        nm: NotificationManager,
-        am: AudioManager,
-        mode: GuardMode,
-        token: Int,
-        attempt: Int,
-        onSettled: ((GuardMode, Boolean) -> Unit)?
-    ) {
-        mainHandler.postDelayed({
-            if (switchToken.get() != token) return@postDelayed
-            try {
-                val filter = nm.currentInterruptionFilter
-                if (shouldClearDndBeforeRinger(mode, filter)) {
-                    if (attempt < 4) {
-                        nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                        waitForDndExitThenApply(appCtx, nm, am, mode, token, attempt + 1, onSettled)
-                        return@postDelayed
-                    }
-                    // Last-resort poke: some stock ROMs clear Zen only when ringerMode is set directly.
-                    applyDirectRingerOnly(am, mode)
-                    mainHandler.postDelayed({
-                        if (switchToken.get() == token) {
-                            if (mode == GuardMode.RING) {
-                                restoreRingVolumeIfAllowed(appCtx, am)
-                            }
-                            finishSettled(appCtx, nm, am, mode, token, onSettled)
-                        }
-                    }, 220L)
-                    return@postDelayed
-                }
-                startPhase2(appCtx, nm, am, mode, token, onSettled)
-            } catch (e: SecurityException) {
-                ObservabilityManager.recordNonFatal(appCtx, "dnd_exit_sec", e, "target=$mode")
-                finishSettled(appCtx, nm, am, mode, token, onSettled)
+    private fun applyRingerModeAtomic(appCtx: Context, am: AudioManager, mode: GuardMode) {
+        when (mode) {
+            GuardMode.SILENT -> am.ringerMode = AudioManager.RINGER_MODE_SILENT
+            GuardMode.VIBRATE -> am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+            GuardMode.RING -> {
+                am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                restoreRingVolumeIfNeeded(appCtx, am)
             }
-        }, 220L)
-    }
-
-    private fun startPhase2(
-        appCtx: Context,
-        nm: NotificationManager,
-        am: AudioManager,
-        mode: GuardMode,
-        token: Int,
-        onSettled: ((GuardMode, Boolean) -> Unit)?
-    ) {
-        applyDirectRingerOnly(am, mode)
-        if (mode == GuardMode.RING) {
-            mainHandler.postDelayed({
-                if (switchToken.get() == token) {
-                    restoreRingVolumeIfAllowed(appCtx, am)
-                }
-            }, 120L)
+            GuardMode.TOTAL_DND -> Unit
         }
-        verifyAfterStep(appCtx, nm, am, mode, token, retryStage = 1, onSettled)
     }
 
-    private fun verifyAfterStep(
-        appCtx: Context,
-        nm: NotificationManager,
-        am: AudioManager,
-        mode: GuardMode,
-        token: Int,
-        retryStage: Int,
-        onSettled: ((GuardMode, Boolean) -> Unit)?
-    ) {
-        val delayMs = if (retryStage == 1) 240L else 320L
-        mainHandler.postDelayed({
-            if (switchToken.get() != token) return@postDelayed
-            val filter = nm.currentInterruptionFilter
-            val ringer = am.ringerMode
-            if (matchesTargetState(filter, ringer, mode, false)) {
-                if (retryStage == 1) {
-                    // Catch ROMs that momentarily show target then bounce back after ~250ms.
-                    ModeGuardWidgetProvider.refreshAll(appCtx)
-                    verifyAfterStep(appCtx, nm, am, mode, token, retryStage = 2, onSettled)
-                } else {
-                    finishSettled(appCtx, nm, am, mode, token, onSettled)
-                }
-                return@postDelayed
-            }
-
-            if (retryStage > 2) {
-                finishSettled(appCtx, nm, am, mode, token, onSettled)
-                return@postDelayed
-            }
-
-            // Never fire setInterruptionFilter(ALL) and ringer/volume calls in the same millisecond.
-            if (nm.isNotificationPolicyAccessGranted && shouldClearDndBeforeRinger(mode, filter)) {
-                try {
-                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                } catch (_: SecurityException) {
-                }
-                mainHandler.postDelayed({
-                    if (switchToken.get() == token) {
-                        applyDirectRingerOnly(am, mode)
-                        if (mode == GuardMode.RING) {
-                            mainHandler.postDelayed({
-                                if (switchToken.get() == token) {
-                                    restoreRingVolumeIfAllowed(appCtx, am)
-                                    verifyAfterStep(appCtx, nm, am, mode, token, retryStage + 1, onSettled)
-                                }
-                            }, 120L)
-                        } else {
-                            verifyAfterStep(appCtx, nm, am, mode, token, retryStage + 1, onSettled)
-                        }
-                    }
-                }, 220L)
-                return@postDelayed
-            }
-
-            when (mode) {
-                GuardMode.SILENT -> applySilentFallbackSeparated(appCtx, nm, am, token, retryStage, onSettled)
-                GuardMode.RING -> {
-                    applyDirectRingerOnly(am, GuardMode.RING)
-                    mainHandler.postDelayed({
-                        if (switchToken.get() == token) {
-                            restoreRingVolumeIfAllowed(appCtx, am)
-                            ModeGuardWidgetProvider.refreshAll(appCtx)
-                            verifyAfterStep(appCtx, nm, am, mode, token, retryStage + 1, onSettled)
-                        }
-                    }, 120L)
-                }
-                GuardMode.VIBRATE -> {
-                    applyDirectRingerOnly(am, GuardMode.VIBRATE)
-                    ModeGuardWidgetProvider.refreshAll(appCtx)
-                    verifyAfterStep(appCtx, nm, am, mode, token, retryStage + 1, onSettled)
-                }
-                GuardMode.TOTAL_DND -> finishSettled(appCtx, nm, am, mode, token, onSettled)
-            }
-        }, delayMs)
-    }
-
-    /**
-     * Separated two-step Silent fallback so AudioService finishes volume processing
-     * BEFORE we assert RINGER_MODE_SILENT (prevents the classic race landing on VIBRATE).
-     */
-    private fun applySilentFallbackSeparated(
-        appCtx: Context,
-        nm: NotificationManager,
-        am: AudioManager,
-        token: Int,
-        retryStage: Int,
-        onSettled: ((GuardMode, Boolean) -> Unit)?
-    ) {
-        if (!safeBool { am.isVolumeFixed }) {
-            try {
-                if (retryStage == 1) {
-                    am.setStreamVolume(AudioManager.STREAM_RING, 0, 0)
-                } else {
-                    am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0)
-                }
-            } catch (_: SecurityException) {
-            }
-        }
-        mainHandler.postDelayed({
-            if (switchToken.get() != token) return@postDelayed
-            applyDirectRingerOnly(am, GuardMode.SILENT)
-            ModeGuardWidgetProvider.refreshAll(appCtx)
-            verifyAfterStep(appCtx, nm, am, GuardMode.SILENT, token, retryStage + 1, onSettled)
-        }, 140L)
-    }
-
-    private fun scheduleTotalDndChecks(
-        appCtx: Context,
-        nm: NotificationManager,
-        am: AudioManager,
-        token: Int,
-        onSettled: ((GuardMode, Boolean) -> Unit)?
-    ) {
-        mainHandler.postDelayed({
-            if (switchToken.get() != token) return@postDelayed
-            try {
-                val filter = nm.currentInterruptionFilter
-                if (!matchesTargetState(filter, am.ringerMode, GuardMode.TOTAL_DND, true)) {
-                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
-                }
-            } catch (_: SecurityException) {
-            }
-            ModeGuardWidgetProvider.refreshAll(appCtx)
-        }, 260L)
-
-        mainHandler.postDelayed({
-            if (switchToken.get() != token) return@postDelayed
-            val filter = nm.currentInterruptionFilter
-            if (!matchesTargetState(filter, am.ringerMode, GuardMode.TOTAL_DND, true)) {
-                try {
-                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
-                } catch (_: SecurityException) {
-                }
-            }
-            mainHandler.postDelayed({
-                if (switchToken.get() == token) {
-                    val finalFilter = nm.currentInterruptionFilter
-                    val reached = matchesTargetState(finalFilter, am.ringerMode, GuardMode.TOTAL_DND, true)
-                    if (!reached) {
-                        AppPrefs.setTotalSilentDnd(appCtx, false)
-                    }
-                    finishSettled(appCtx, nm, am, GuardMode.TOTAL_DND, token, onSettled)
-                }
-            }, 340L)
-        }, 600L)
-    }
-
-    private fun finishSettled(
+    private fun scheduleSingleVerify(
         appCtx: Context,
         nm: NotificationManager,
         am: AudioManager,
@@ -456,53 +334,81 @@ object DndController {
         token: Int,
         onSettled: ((GuardMode, Boolean) -> Unit)?
     ) {
-        if (switchToken.get() != token) return
-        activeOnCancelled = null
-        val filter = nm.currentInterruptionFilter
-        val ringer = am.ringerMode
-        val flag = AppPrefs.isTotalSilentDnd(appCtx)
-        val matched = matchesTargetState(filter, ringer, target, flag)
-        val actual = getCurrentMode(appCtx)
-        val stateDesc = describeState(appCtx)
-
-        if (!matched) {
-            val detail = "FAIL wanted=$target actual=$actual | $stateDesc"
-            ObservabilityManager.breadcrumb(appCtx, "mode_switch_mismatch", detail)
-            AppPrefs.recordModeSwitchDiagnostic(appCtx, detail)
-            AppPrefs.recordTrigger(appCtx, "Mode mismatch: wanted=$target actual=$actual")
-        } else {
-            AppPrefs.recordModeSwitchDiagnostic(appCtx, "OK $target | $stateDesc")
-        }
-
-        ModeGuardWidgetProvider.refreshAll(appCtx)
-        onSettled?.invoke(actual, matched)
-    }
-
-    private fun applyDirectRingerOnly(am: AudioManager, mode: GuardMode) {
-        try {
-            when (mode) {
-                GuardMode.SILENT -> am.ringerMode = AudioManager.RINGER_MODE_SILENT
-                GuardMode.VIBRATE -> am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                GuardMode.RING -> am.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                GuardMode.TOTAL_DND -> Unit
+        mainHandler.postDelayed({
+            if (switchToken.get() != token) return@postDelayed
+            synchronized(applyLock) {
+                if (switchToken.get() != token) return@postDelayed
+                activeOnCancelled = null
             }
-        } catch (_: SecurityException) {
-        }
+
+            val filter = nm.currentInterruptionFilter
+            val ringer = am.ringerMode
+            val flag = AppPrefs.isTotalSilentDnd(appCtx)
+            val reason = classifySwitchOutcome(target, filter, ringer, flag)
+            val matched = reason == ModeSwitchFailure.NONE
+            val actual = getCurrentMode(appCtx)
+
+            if (matched) {
+                val msg = "OK $target | ${describeState(appCtx)}"
+                Log.i(TAG, msg)
+                AppPrefs.recordModeSwitchDiagnostic(appCtx, msg)
+            } else {
+                if (target == GuardMode.TOTAL_DND) {
+                    AppPrefs.setTotalSilentDnd(appCtx, false)
+                }
+                recordFailure(appCtx, target, reason, actual, extra = null)
+            }
+
+            ModeGuardWidgetProvider.refreshAll(appCtx)
+            onSettled?.invoke(actual, matched)
+        }, VERIFY_DELAY_MS)
     }
 
-    private fun restoreRingVolumeIfAllowed(appCtx: Context, am: AudioManager) {
+    private fun handleSecurityException(
+        appCtx: Context,
+        target: GuardMode,
+        token: Int,
+        e: SecurityException,
+        onSettled: ((GuardMode, Boolean) -> Unit)?
+    ) {
+        synchronized(applyLock) {
+            if (switchToken.get() != token) return
+            activeOnCancelled = null
+        }
+        val actual = getCurrentMode(appCtx)
+        recordFailure(
+            appCtx = appCtx,
+            target = target,
+            reason = ModeSwitchFailure.SECURITY_EXCEPTION,
+            actual = actual,
+            extra = e.message ?: e.javaClass.simpleName
+        )
+        ObservabilityManager.recordNonFatal(appCtx, "mode_switch_sec", e, "target=$target")
+        ModeGuardWidgetProvider.refreshAll(appCtx)
+        onSettled?.invoke(actual, false)
+    }
+
+    private fun recordFailure(
+        appCtx: Context,
+        target: GuardMode,
+        reason: ModeSwitchFailure,
+        actual: GuardMode,
+        extra: String?
+    ) {
+        val suffix = if (!extra.isNullOrBlank()) " ($extra)" else ""
+        val detail = "FAIL reason=$reason wanted=$target actual=$actual$suffix | ${describeState(appCtx)}"
+        Log.w(TAG, detail)
+        ObservabilityManager.breadcrumb(appCtx, "mode_switch_fail", detail)
+        AppPrefs.recordModeSwitchDiagnostic(appCtx, detail)
+        AppPrefs.recordTrigger(appCtx, "Mode failed ($reason): $target -> $actual")
+    }
+
+    private fun restoreRingVolumeIfNeeded(appCtx: Context, am: AudioManager) {
         if (safeBool { am.isVolumeFixed }) return
         try {
             if (safeBool { am.isStreamMute(AudioManager.STREAM_RING) }) {
                 am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0)
             }
-        } catch (_: SecurityException) {
-        }
-        ensureNonZeroRingVolume(appCtx, am)
-    }
-
-    private fun ensureNonZeroRingVolume(appCtx: Context, am: AudioManager) {
-        try {
             if (am.getStreamVolume(AudioManager.STREAM_RING) == 0) {
                 val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_RING)
                 val saved = AppPrefs.getSavedRingVolume(appCtx)

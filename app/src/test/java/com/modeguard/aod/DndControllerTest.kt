@@ -112,7 +112,7 @@ class DndControllerTest {
     }
 
     @Test
-    fun `silent rejects ALARMS and clears only NONE or ALARMS not PRIORITY`() {
+    fun `silent rejects ALARMS and clears PRIORITY only when not already SILENT`() {
         assertFalse(
             DndController.matchesTargetState(
                 interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALARMS,
@@ -121,22 +121,42 @@ class DndControllerTest {
                 totalSilentFlag = false
             )
         )
+        // Already SILENT + OEM mapped PRIORITY -> do not disrupt it
         assertFalse(
             DndController.shouldClearDndBeforeRinger(
                 target = GuardMode.SILENT,
-                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+                currentRingerMode = AudioManager.RINGER_MODE_SILENT
+            )
+        )
+        // VIBRATE + stuck PRIORITY -> clear to ALL once before setting SILENT
+        assertTrue(
+            DndController.shouldClearDndBeforeRinger(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+                currentRingerMode = AudioManager.RINGER_MODE_VIBRATE
+            )
+        )
+        // Normal VIBRATE -> SILENT with ALL -> zero DND clear call needed
+        assertFalse(
+            DndController.shouldClearDndBeforeRinger(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL,
+                currentRingerMode = AudioManager.RINGER_MODE_VIBRATE
             )
         )
         assertTrue(
             DndController.shouldClearDndBeforeRinger(
                 target = GuardMode.SILENT,
-                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_NONE
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_NONE,
+                currentRingerMode = AudioManager.RINGER_MODE_VIBRATE
             )
         )
         assertTrue(
             DndController.shouldClearDndBeforeRinger(
                 target = GuardMode.SILENT,
-                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALARMS
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALARMS,
+                currentRingerMode = AudioManager.RINGER_MODE_VIBRATE
             )
         )
         assertTrue(
@@ -150,6 +170,42 @@ class DndControllerTest {
                 target = GuardMode.VIBRATE,
                 interruptionFilter = NotificationManager.INTERRUPTION_FILTER_UNKNOWN
             )
+        )
+    }
+
+    @Test
+    fun `classifySwitchOutcome distinguishes NONE, DND_FILTER_STUCK, and OEM_REVERT`() {
+        assertTrue(
+            DndController.classifySwitchOutcome(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL,
+                ringerMode = AudioManager.RINGER_MODE_SILENT,
+                totalSilentFlag = false
+            ) == com.modeguard.aod.core.ModeSwitchFailure.NONE
+        )
+        assertTrue(
+            DndController.classifySwitchOutcome(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL,
+                ringerMode = AudioManager.RINGER_MODE_VIBRATE,
+                totalSilentFlag = false
+            ) == com.modeguard.aod.core.ModeSwitchFailure.OEM_REVERT
+        )
+        assertTrue(
+            DndController.classifySwitchOutcome(
+                target = GuardMode.RING,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+                ringerMode = AudioManager.RINGER_MODE_NORMAL,
+                totalSilentFlag = false
+            ) == com.modeguard.aod.core.ModeSwitchFailure.DND_FILTER_STUCK
+        )
+        assertTrue(
+            DndController.classifySwitchOutcome(
+                target = GuardMode.TOTAL_DND,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL,
+                ringerMode = AudioManager.RINGER_MODE_SILENT,
+                totalSilentFlag = true
+            ) == com.modeguard.aod.core.ModeSwitchFailure.DND_FILTER_STUCK
         )
     }
 

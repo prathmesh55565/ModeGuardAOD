@@ -356,6 +356,7 @@ object AppPrefs {
 
     fun isTotalSilentDnd(context: Context): Boolean = prefs(context).getBoolean(KEY_TOTAL_SILENT_DND, false)
     fun setTotalSilentDnd(context: Context, value: Boolean) {
+        if (isTotalSilentDnd(context) == value) return
         prefs(context).edit().putBoolean(KEY_TOTAL_SILENT_DND, value).apply()
         bumpSettingsMutation(context)
     }
@@ -395,6 +396,7 @@ object AppPrefs {
     // --- Saved Audio / Filter States ---
     fun getSavedPreviousFilter(context: Context): Int = prefs(context).getInt(KEY_PREV_FILTER, NO_SAVED_FILTER)
     fun setSavedPreviousFilter(context: Context, filter: Int) {
+        if (getSavedPreviousFilter(context) == filter) return
         prefs(context).edit().putInt(KEY_PREV_FILTER, filter).apply()
     }
 

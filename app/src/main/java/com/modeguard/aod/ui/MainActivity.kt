@@ -176,8 +176,6 @@ class MainActivity : AppCompatActivity() {
             return false
         }
         refreshActiveTab()
-        bottomNav.postDelayed({ refreshActiveTab() }, 260L)
-        bottomNav.postDelayed({ refreshActiveTab() }, 900L)
         return true
     }
 

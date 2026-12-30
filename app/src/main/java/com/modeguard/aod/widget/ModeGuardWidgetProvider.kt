@@ -87,11 +87,11 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
             return
         }
 
-        // Safety cap so goAsync() always releases cleanly after 2-phase exit-DND + retries.
+        // Safety cap so goAsync() always releases cleanly after single atomic apply + verify.
         mainHandler.postDelayed({
             refreshAll(appCtx)
             finishOnce()
-        }, 3_200L)
+        }, 1_500L)
     }
 
     private fun openMainActivity(context: Context, message: String) {
@@ -111,6 +111,7 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "com.modeguard.aod.widget.REFRESH"
 
         private val mainHandler = Handler(Looper.getMainLooper())
+        private var pendingRefresh: Runnable? = null
 
         fun refreshAll(context: Context, overrideMode: GuardMode? = null) {
             val appCtx = context.applicationContext
@@ -121,11 +122,15 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
             ids.forEach { manager.updateAppWidget(it, views) }
         }
 
-        fun refreshAllDelayed(context: Context) {
+        fun refreshAllDelayed(context: Context, delayMs: Long = 350L) {
             val appCtx = context.applicationContext
-            mainHandler.postDelayed({ refreshAll(appCtx) }, 220L)
-            mainHandler.postDelayed({ refreshAll(appCtx) }, 550L)
-            mainHandler.postDelayed({ refreshAll(appCtx) }, 1000L)
+            pendingRefresh?.let { mainHandler.removeCallbacks(it) }
+            val task = Runnable {
+                pendingRefresh = null
+                refreshAll(appCtx)
+            }
+            pendingRefresh = task
+            mainHandler.postDelayed(task, delayMs)
         }
 
         private fun buildViews(context: Context, overrideMode: GuardMode? = null): RemoteViews {

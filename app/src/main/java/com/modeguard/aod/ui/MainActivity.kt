@@ -54,6 +54,9 @@ class MainActivity : AppCompatActivity() {
 
     private val modeChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (DndController.shouldIgnoreSystemCallback("main_receiver", context.applicationContext)) {
+                return
+            }
             refreshActiveTab()
         }
     }
@@ -148,22 +151,27 @@ class MainActivity : AppCompatActivity() {
         applySavedThemeMode(this)
     }
 
-    fun applyMode(mode: GuardMode): Boolean {
-        val ok = DndController.setModeVerified(this, mode, onSettled = { actualMode, matched ->
-            runOnUiThread {
-                refreshActiveTab()
-                if (!matched) {
-                    val msg = if ((mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
-                        DndController.isSystemDndActive(this)
-                    ) {
-                        "System DND stayed on — check DND schedule or alert slider"
-                    } else {
-                        "Couldn't switch — phone stayed on ${actualMode.name.replace('_', ' ')}"
+    fun applyMode(mode: GuardMode, callerSource: String = "home"): Boolean {
+        val ok = DndController.setModeVerified(
+            context = this,
+            mode = mode,
+            onSettled = { actualMode, matched ->
+                runOnUiThread {
+                    refreshActiveTab()
+                    if (!matched) {
+                        val msg = if ((mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
+                            DndController.isSystemDndActive(this)
+                        ) {
+                            "System DND stayed on — check DND schedule or alert slider"
+                        } else {
+                            "Couldn't switch — phone stayed on ${actualMode.name.replace('_', ' ')}"
+                        }
+                        toast(msg)
                     }
-                    toast(msg)
                 }
-            }
-        })
+            },
+            callerSource = callerSource
+        )
         if (!ok) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Allow Do Not Disturb Access")

@@ -49,6 +49,9 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
     private val liveModeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (DndController.shouldIgnoreSystemCallback("aod_receiver", context.applicationContext)) {
+                return
+            }
             renderCurrentMode()
         }
     }

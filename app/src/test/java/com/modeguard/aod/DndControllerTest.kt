@@ -228,4 +228,16 @@ class DndControllerTest {
         assertTrue(DndController.filterName(NotificationManager.INTERRUPTION_FILTER_NONE) == "NONE")
         assertTrue(DndController.ringerName(AudioManager.RINGER_MODE_SILENT) == "SILENT")
     }
+
+    @Test
+    fun `self-callback cooldown ignores events inside window and resumes after expiry`() {
+        val switchTime = 10_000L
+        val cooldownUntil = switchTime + DndController.SELF_CALLBACK_COOLDOWN_MS
+        assertTrue(DndController.SELF_CALLBACK_COOLDOWN_MS in 600L..800L)
+        assertTrue(DndController.isWithinSwitchCooldown(switchTime, cooldownUntil))
+        assertTrue(DndController.isWithinSwitchCooldown(switchTime + 400L, cooldownUntil))
+        assertTrue(DndController.isWithinSwitchCooldown(cooldownUntil - 1L, cooldownUntil))
+        assertFalse(DndController.isWithinSwitchCooldown(cooldownUntil, cooldownUntil))
+        assertFalse(DndController.isWithinSwitchCooldown(cooldownUntil + 50L, cooldownUntil))
+    }
 }

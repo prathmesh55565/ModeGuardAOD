@@ -30,6 +30,7 @@ import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.ui.AodModeOverlayActivity
 import com.modeguard.aod.ui.MainActivity
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ScreenMonitorService : Service() {
@@ -63,6 +64,9 @@ class ScreenMonitorService : Service() {
 
                 AudioManager.RINGER_MODE_CHANGED_ACTION,
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                    if (DndController.shouldIgnoreSystemCallback("service_receiver", context.applicationContext)) {
+                        return
+                    }
                     updateNotification()
                     ModeGuardWidgetProvider.refreshAll(context)
                     ModeGuardWidgetProvider.refreshAllDelayed(context)
@@ -182,6 +186,7 @@ class ScreenMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        activeInstance = WeakReference(this)
         ObservabilityManager.setServiceRunning(this, true)
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
@@ -204,6 +209,7 @@ class ScreenMonitorService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        activeInstance = null
         launchInFlight.set(false)
         ObservabilityManager.setServiceRunning(this, false)
         pendingLaunchRunnable?.let { handler.removeCallbacks(it) }
@@ -275,6 +281,22 @@ class ScreenMonitorService : Service() {
 
         @Volatile
         var lastAodLaunchElapsedMs = 0L
+
+        @Volatile
+        private var activeInstance: WeakReference<ScreenMonitorService>? = null
+
+        fun syncNotification() {
+            val instance = activeInstance?.get() ?: return
+            if (!isRunning) return
+            instance.handler.post {
+                if (isRunning) {
+                    try {
+                        instance.updateNotification()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
 
         fun markAodDismissedWhileLocked() {
             ignoreNextScreenOff.set(true)

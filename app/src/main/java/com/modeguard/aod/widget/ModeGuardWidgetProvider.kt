@@ -77,7 +77,8 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
                 }
                 finishOnce()
             },
-            onCancelled = { finishOnce() }
+            onCancelled = { finishOnce() },
+            callerSource = "widget"
         )
 
         if (!started) {

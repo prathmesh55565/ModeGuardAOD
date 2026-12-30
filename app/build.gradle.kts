@@ -19,8 +19,8 @@ android {
         applicationId = "com.modeguard.aod"
         minSdk = 27
         targetSdk = 34
-        versionCode = 10
-        versionName = "2.1.4"
+        versionCode = 11
+        versionName = "2.1.5"
     }
 
     signingConfigs {

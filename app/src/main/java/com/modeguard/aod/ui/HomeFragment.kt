@@ -74,11 +74,11 @@ class HomeFragment : Fragment(), RefreshableTab {
 
         recoveryPill.setOnClickListener { recoveryAction?.invoke() }
 
-        btnRing.setOnClickListener { host.applyMode(GuardMode.RING) }
-        btnVibrate.setOnClickListener { host.applyMode(GuardMode.VIBRATE) }
-        btnSilent.setOnClickListener { host.applyMode(GuardMode.SILENT) }
+        btnRing.setOnClickListener { host.applyMode(GuardMode.RING, "home") }
+        btnVibrate.setOnClickListener { host.applyMode(GuardMode.VIBRATE, "home") }
+        btnSilent.setOnClickListener { host.applyMode(GuardMode.SILENT, "home") }
         btnDnd.setOnClickListener {
-            if (host.requireProAccess("Total DND")) host.applyMode(GuardMode.TOTAL_DND)
+            if (host.requireProAccess("Total DND")) host.applyMode(GuardMode.TOTAL_DND, "home")
         }
 
         view.findViewById<TextView>(R.id.btn_preview_aod).setOnClickListener {
@@ -216,7 +216,7 @@ class HomeFragment : Fragment(), RefreshableTab {
                 recoveryPill.visibility = View.VISIBLE
                 recoveryDot.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.mode_dnd))
                 recoveryText.text = "System DND is still on  ·  Clear"
-                recoveryAction = { host.applyMode(mode) }
+                recoveryAction = { host.applyMode(mode, "home_recovery") }
             }
             else -> {
                 recoveryPill.visibility = View.GONE

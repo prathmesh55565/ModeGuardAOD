@@ -132,7 +132,10 @@ class SyncWorker(
                 val settingsSnap = userRef.collection("settings").document("main").get().await()
                 val remoteData = settingsSnap.data
                 val remoteUpdated = (remoteData?.get("updatedAt") as? Number)?.toLong() ?: 0L
-                if (remoteData != null && remoteUpdated > AppPrefs.getSettingsUpdatedAt(ctx)) {
+                if (remoteData != null &&
+                    remoteUpdated > AppPrefs.getSettingsUpdatedAt(ctx) &&
+                    !DndController.isWithinSwitchCooldown()
+                ) {
                     AppPrefs.applyRemoteSettings(ctx, remoteData, remoteUpdated)
                 }
 

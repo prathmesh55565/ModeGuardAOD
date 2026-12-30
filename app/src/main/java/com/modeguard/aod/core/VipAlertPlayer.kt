@@ -1,4 +1,4 @@
-package com.modeguard.aod
+package com.modeguard.aod.core
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -19,6 +19,11 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.ContactsContract
 import androidx.core.app.NotificationCompat
+import com.modeguard.aod.R
+import com.modeguard.aod.data.AppPrefs
+import com.modeguard.aod.service.CallMonitorReceiver
+import com.modeguard.aod.ui.MainActivity
+import com.modeguard.aod.widget.ModeGuardWidgetProvider
 
 object VipAlertPlayer {
     const val ACTION_STOP_VIP_ALERT = "com.modeguard.aod.ACTION_STOP_VIP_ALERT"
@@ -40,32 +45,28 @@ object VipAlertPlayer {
         maxDurationMs: Long = 35_000L
     ) {
         val appCtx = context.applicationContext
-        // Avoid restarting/stuttering if an alert for the same call is already ringing.
         if (!isTest && isPlaying) return
         stop(appCtx)
 
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-        // If Total Silent DND was active and VIP bypass is allowed,
-        // temporarily lift the filter so the ringtone audio can play, then restore on stop().
         if (!isTest &&
             nm.isNotificationPolicyAccessGranted &&
             nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE
         ) {
-            ModeGuardPrefs.setSavedPreviousFilter(appCtx, NotificationManager.INTERRUPTION_FILTER_NONE)
+            AppPrefs.setSavedPreviousFilter(appCtx, NotificationManager.INTERRUPTION_FILTER_NONE)
             try {
                 nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
             } catch (_: SecurityException) {
             }
         }
 
-        // Preserve user's alarm volume; only raise it temporarily if alarm volume is 0.
         try {
             val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
             val currentAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM)
             if (currentAlarm == 0 && maxAlarm > 0) {
-                ModeGuardPrefs.setSavedAlarmVolume(appCtx, currentAlarm)
+                AppPrefs.setSavedAlarmVolume(appCtx, currentAlarm)
                 am.setStreamVolume(
                     AudioManager.STREAM_ALARM,
                     (maxAlarm * 0.75).toInt().coerceAtLeast(1),
@@ -82,8 +83,6 @@ object VipAlertPlayer {
             .build()
 
         var started = false
-
-        // Primary: MediaPlayer using the phone's exact original ringtone URI on USAGE_ALARM.
         if (ringtoneUri != null) {
             try {
                 mediaPlayer = MediaPlayer().apply {
@@ -91,10 +90,7 @@ object VipAlertPlayer {
                     setDataSource(appCtx, ringtoneUri)
                     isLooping = true
                     setOnErrorListener { mp, _, _ ->
-                        try {
-                            mp.release()
-                        } catch (_: Exception) {
-                        }
+                        try { mp.release() } catch (_: Exception) {}
                         if (mediaPlayer === mp) mediaPlayer = null
                         true
                     }
@@ -103,15 +99,11 @@ object VipAlertPlayer {
                 }
                 started = true
             } catch (_: Exception) {
-                try {
-                    mediaPlayer?.release()
-                } catch (_: Exception) {
-                }
+                try { mediaPlayer?.release() } catch (_: Exception) {}
                 mediaPlayer = null
             }
         }
 
-        // Fallback: Ringtone API (handles protected OEM/custom ringtone URIs).
         if (!started) {
             val fallbackUri = ringtoneUri
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -121,9 +113,7 @@ object VipAlertPlayer {
                     val rt = RingtoneManager.getRingtone(appCtx, fallbackUri)
                     if (rt != null) {
                         rt.audioAttributes = audioAttributes
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            rt.isLooping = true
-                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) rt.isLooping = true
                         rt.play()
                         fallbackRingtone = rt
                         started = true
@@ -144,25 +134,16 @@ object VipAlertPlayer {
                 @Suppress("DEPRECATION")
                 appCtx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
-            val pattern = longArrayOf(0, 600, 350, 600, 500)
-            vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+            vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 350, 600, 500), 0))
         } catch (_: Exception) {
         }
 
         showStopNotification(appCtx, callerLabel, isTest)
-
         val runnable = Runnable { stop(appCtx) }
         autoStopRunnable = runnable
         handler.postDelayed(runnable, maxDurationMs)
     }
 
-    /**
-     * Resolves the phone's exact original ringtone:
-     * 1. Contact-specific custom ringtone (if available and readable).
-     * 2. Actual system default phone ringtone (TYPE_RINGTONE).
-     * 3. Default TYPE_RINGTONE URI.
-     * 4. TYPE_ALARM only as last resort if the phone has no ringtone URI at all.
-     */
     private fun resolveOriginalRingtoneUri(context: Context, incomingNumber: String?): Uri? {
         if (!incomingNumber.isNullOrBlank()) {
             try {
@@ -173,22 +154,16 @@ object VipAlertPlayer {
                 context.contentResolver.query(
                     lookupUri,
                     arrayOf(ContactsContract.PhoneLookup.CUSTOM_RINGTONE),
-                    null,
-                    null,
-                    null
+                    null, null, null
                 )?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         val custom = cursor.getString(0)
-                        if (!custom.isNullOrBlank()) {
-                            return Uri.parse(custom)
-                        }
+                        if (!custom.isNullOrBlank()) return Uri.parse(custom)
                     }
                 }
             } catch (_: Exception) {
-                // Contact lookup permission may not be granted; fall back to default ringtone.
             }
         }
-
         return try {
             RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -205,50 +180,36 @@ object VipAlertPlayer {
         autoStopRunnable = null
         isPlaying = false
 
-        try {
-            mediaPlayer?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            mediaPlayer?.release()
-        } catch (_: Exception) {
-        }
+        try { mediaPlayer?.stop() } catch (_: Exception) {}
+        try { mediaPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
 
-        try {
-            fallbackRingtone?.stop()
-        } catch (_: Exception) {
-        }
+        try { fallbackRingtone?.stop() } catch (_: Exception) {}
         fallbackRingtone = null
 
-        try {
-            vibrator?.cancel()
-        } catch (_: Exception) {
-        }
+        try { vibrator?.cancel() } catch (_: Exception) {}
         vibrator = null
 
-        // Restore alarm volume if we temporarily raised it from 0.
-        val savedAlarmVol = ModeGuardPrefs.getSavedAlarmVolume(appCtx)
-        if (savedAlarmVol != ModeGuardPrefs.NO_SAVED_VOLUME) {
+        val savedAlarmVol = AppPrefs.getSavedAlarmVolume(appCtx)
+        if (savedAlarmVol != AppPrefs.NO_SAVED_VOLUME) {
             try {
                 val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 am.setStreamVolume(AudioManager.STREAM_ALARM, savedAlarmVol, 0)
             } catch (_: SecurityException) {
             }
-            ModeGuardPrefs.setSavedAlarmVolume(appCtx, ModeGuardPrefs.NO_SAVED_VOLUME)
+            AppPrefs.setSavedAlarmVolume(appCtx, AppPrefs.NO_SAVED_VOLUME)
         }
 
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIFICATION_ID)
 
-        // Restore Total Silent DND if we temporarily lifted it for a VIP call.
-        val prevFilter = ModeGuardPrefs.getSavedPreviousFilter(appCtx)
-        if (prevFilter != ModeGuardPrefs.NO_SAVED_FILTER && nm.isNotificationPolicyAccessGranted) {
+        val prevFilter = AppPrefs.getSavedPreviousFilter(appCtx)
+        if (prevFilter != AppPrefs.NO_SAVED_FILTER && nm.isNotificationPolicyAccessGranted) {
             try {
                 nm.setInterruptionFilter(prevFilter)
             } catch (_: SecurityException) {
             }
-            ModeGuardPrefs.setSavedPreviousFilter(appCtx, ModeGuardPrefs.NO_SAVED_FILTER)
+            AppPrefs.setSavedPreviousFilter(appCtx, AppPrefs.NO_SAVED_FILTER)
             ModeGuardWidgetProvider.refreshAllDelayed(appCtx)
         }
     }
@@ -267,41 +228,30 @@ object VipAlertPlayer {
             nm.createNotificationChannel(channel)
         }
 
-        val stopIntent = Intent(context, CallMonitorReceiver::class.java).apply {
-            action = ACTION_STOP_VIP_ALERT
-        }
-        val stopPendingIntent = PendingIntent.getBroadcast(
+        val stopPending = PendingIntent.getBroadcast(
             context,
             401,
-            stopIntent,
+            Intent(context, CallMonitorReceiver::class.java).apply { action = ACTION_STOP_VIP_ALERT },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val openIntent = Intent(context, MainActivity::class.java)
-        val openPendingIntent = PendingIntent.getActivity(
+        val openPending = PendingIntent.getActivity(
             context,
             402,
-            openIntent,
+            Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val title = if (isTest) "VIP Ringtone Test" else "VIP Call Breakthrough"
-        val body = if (isTest) "Playing your original phone ringtone" else "$callerLabel is calling"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_vip)
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(if (isTest) "VIP Ringtone Test" else "VIP Call Breakthrough")
+            .setContentText(if (isTest) "Playing your original phone ringtone" else "$callerLabel is calling")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setContentIntent(openPendingIntent)
-            .addAction(0, "Stop Alert", stopPendingIntent)
+            .setContentIntent(openPending)
+            .addAction(0, "Stop Alert", stopPending)
             .setOngoing(true)
             .build()
 
-        try {
-            nm.notify(NOTIFICATION_ID, notification)
-        } catch (_: SecurityException) {
-        }
+        try { nm.notify(NOTIFICATION_ID, notification) } catch (_: SecurityException) {}
     }
 }

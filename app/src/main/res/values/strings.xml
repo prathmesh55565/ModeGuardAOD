@@ -1,8 +1,29 @@
 <resources>
     <string name="app_name">ModeGuard AOD</string>
-    <string name="widget_description">Quickly switch between Ring, Vibrate, Silent, and Total Silent DND, and view VIP call protection status.</string>
+    <string name="widget_description">Switch Ring, Vibrate, Silent, and Total Silent DND directly from your home screen.</string>
+
+    <!-- Tabs -->
+    <string name="tab_home">Home</string>
+    <string name="tab_vip">VIP</string>
+    <string name="tab_setup">Setup</string>
+
+    <!-- Modes -->
     <string name="mode_ring">RING</string>
     <string name="mode_vibrate">VIBRATE</string>
     <string name="mode_silent">SILENT</string>
     <string name="mode_total_dnd">TOTAL DND</string>
+
+    <!-- Actions -->
+    <string name="action_preview_aod">Preview AOD</string>
+    <string name="action_pin_widget">Add Home Widget</string>
+    <string name="action_pick_contact">Pick Contact</string>
+    <string name="action_add_number">Add Number</string>
+    <string name="action_test_ringtone">Test Ringtone</string>
+    <string name="action_subscribe">Subscribe • ₹20 / year</string>
+    <string name="action_oem_guide">Battery Setup Guide</string>
+
+    <!-- States -->
+    <string name="status_allowed">ALLOWED</string>
+    <string name="status_grant">GRANT</string>
+    <string name="vip_empty">No VIP contacts yet.\nAdd Mom, Dad, or emergency numbers.</string>
 </resources>

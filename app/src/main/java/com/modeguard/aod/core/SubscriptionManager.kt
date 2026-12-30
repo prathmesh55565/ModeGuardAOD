@@ -1,4 +1,4 @@
-package com.modeguard.aod
+package com.modeguard.aod.core
 
 import android.app.Activity
 import android.content.Context
@@ -12,6 +12,7 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import com.modeguard.aod.data.AppPrefs
 
 class SubscriptionManager(
     private val context: Context,
@@ -22,18 +23,13 @@ class SubscriptionManager(
     private var yearlyProductDetails: ProductDetails? = null
 
     init {
-        ModeGuardPrefs.ensureTrialInitialized(context)
+        AppPrefs.ensureTrialInitialized(context)
     }
 
-    fun isSubscribed(): Boolean = ModeGuardPrefs.isSubscribed(context)
-
-    fun isTrialActive(): Boolean = ModeGuardPrefs.isTrialActive(context)
-
-    fun remainingTrialDays(): Int = ModeGuardPrefs.remainingTrialDays(context)
-
-    fun hasAccess(): Boolean = ModeGuardPrefs.hasAccess(context)
-
-    fun getStatusLabel(): String = ModeGuardPrefs.getPlanStatusLabel(context)
+    fun isSubscribed(): Boolean = AppPrefs.isSubscribed(context)
+    fun isTrialActive(): Boolean = AppPrefs.isTrialActive(context)
+    fun remainingTrialDays(): Int = AppPrefs.remainingTrialDays(context)
+    fun hasAccess(): Boolean = AppPrefs.hasAccess(context)
 
     fun connectBilling() {
         val client = BillingClient.newBuilder(context)
@@ -50,9 +46,7 @@ class SubscriptionManager(
                 }
             }
 
-            override fun onBillingServiceDisconnected() {
-                // Will reconnect on next launch
-            }
+            override fun onBillingServiceDisconnected() = Unit
         })
     }
 
@@ -67,7 +61,7 @@ class SubscriptionManager(
                     it.purchaseState == Purchase.PurchaseState.PURCHASED &&
                         it.products.contains(PRODUCT_ID_YEARLY)
                 }
-                ModeGuardPrefs.setSubscribed(context, active)
+                AppPrefs.setSubscribed(context, active)
                 purchases.filter {
                     it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isAcknowledged
                 }.forEach { acknowledgePurchase(it) }
@@ -77,14 +71,15 @@ class SubscriptionManager(
     }
 
     private fun queryYearlyProduct() {
-        val productList = listOf(
-            QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(PRODUCT_ID_YEARLY)
-                .setProductType(BillingClient.ProductType.SUBS)
-                .build()
-        )
         val params = QueryProductDetailsParams.newBuilder()
-            .setProductList(productList)
+            .setProductList(
+                listOf(
+                    QueryProductDetailsParams.Product.newBuilder()
+                        .setProductId(PRODUCT_ID_YEARLY)
+                        .setProductType(BillingClient.ProductType.SUBS)
+                        .build()
+                )
+            )
             .build()
 
         billingClient?.queryProductDetailsAsync(params) { result, detailsList ->
@@ -99,13 +94,13 @@ class SubscriptionManager(
         val details = yearlyProductDetails ?: return false
         val offerToken = details.subscriptionOfferDetails?.firstOrNull()?.offerToken ?: return false
 
-        val productDetailsParams = BillingFlowParams.ProductDetailsParams.newBuilder()
+        val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(details)
             .setOfferToken(offerToken)
             .build()
 
         val flowParams = BillingFlowParams.newBuilder()
-            .setProductDetailsParamsList(listOf(productDetailsParams))
+            .setProductDetailsParamsList(listOf(productParams))
             .build()
 
         client.launchBillingFlow(activity, flowParams)
@@ -118,10 +113,8 @@ class SubscriptionManager(
                 if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED &&
                     purchase.products.contains(PRODUCT_ID_YEARLY)
                 ) {
-                    ModeGuardPrefs.setSubscribed(context, true)
-                    if (!purchase.isAcknowledged) {
-                        acknowledgePurchase(purchase)
-                    }
+                    AppPrefs.setSubscribed(context, true)
+                    if (!purchase.isAcknowledged) acknowledgePurchase(purchase)
                     onStatusChanged()
                 }
             }

@@ -1,4 +1,4 @@
-package com.modeguard.aod
+package com.modeguard.aod.widget
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -12,6 +12,11 @@ import android.os.Looper
 import android.widget.RemoteViews
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.modeguard.aod.R
+import com.modeguard.aod.core.DndController
+import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.data.AppPrefs
+import com.modeguard.aod.ui.MainActivity
 
 class ModeGuardWidgetProvider : AppWidgetProvider() {
 
@@ -20,34 +25,31 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        for (appWidgetId in appWidgetIds) {
-            appWidgetManager.updateAppWidget(appWidgetId, buildViews(context))
-        }
+        val views = buildViews(context)
+        appWidgetIds.forEach { appWidgetManager.updateAppWidget(it, views) }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val appCtx = context.applicationContext
         when (intent.action) {
-            ACTION_SET_RING -> applyModeWithAsyncVerify(appCtx, GuardMode.RING)
-            ACTION_SET_VIBRATE -> applyModeWithAsyncVerify(appCtx, GuardMode.VIBRATE)
-            ACTION_SET_SILENT -> applyModeWithAsyncVerify(appCtx, GuardMode.SILENT)
+            ACTION_SET_RING -> applyModeWithVerify(appCtx, GuardMode.RING)
+            ACTION_SET_VIBRATE -> applyModeWithVerify(appCtx, GuardMode.VIBRATE)
+            ACTION_SET_SILENT -> applyModeWithVerify(appCtx, GuardMode.SILENT)
             ACTION_TOGGLE_TOTAL_DND -> {
-                if (!ModeGuardPrefs.hasAccess(appCtx)) {
+                if (!AppPrefs.hasAccess(appCtx)) {
                     openMainActivity(appCtx, "Subscribe (₹20/yr) to use Total Silent DND")
                     return
                 }
                 val current = DndController.getCurrentMode(appCtx)
                 val target = if (current == GuardMode.TOTAL_DND) GuardMode.RING else GuardMode.TOTAL_DND
-                applyModeWithAsyncVerify(appCtx, target)
+                applyModeWithVerify(appCtx, target)
             }
-            ACTION_REFRESH -> {
-                refreshAll(appCtx)
-            }
+            ACTION_REFRESH -> refreshAll(appCtx)
         }
     }
 
-    private fun applyModeWithAsyncVerify(appCtx: Context, mode: GuardMode) {
+    private fun applyModeWithVerify(appCtx: Context, mode: GuardMode) {
         val pendingResult = goAsync()
         val ok = DndController.setMode(appCtx, mode)
         if (!ok) {
@@ -56,26 +58,22 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
             return
         }
 
-        // Wait briefly inside goAsync() so Android finishes async DND/ringer transitions
-        // before re-reading the real system state onto the home screen widget.
         mainHandler.postDelayed({
             try {
                 refreshAll(appCtx)
             } finally {
-                try {
-                    pendingResult.finish()
-                } catch (_: Exception) {
-                }
+                try { pendingResult.finish() } catch (_: Exception) {}
             }
         }, 650L)
     }
 
     private fun openMainActivity(context: Context, message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        val intent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        context.startActivity(intent)
+        context.startActivity(
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+        )
     }
 
     companion object {
@@ -90,13 +88,10 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         fun refreshAll(context: Context, overrideMode: GuardMode? = null) {
             val appCtx = context.applicationContext
             val manager = AppWidgetManager.getInstance(appCtx)
-            val component = ComponentName(appCtx, ModeGuardWidgetProvider::class.java)
-            val ids = manager.getAppWidgetIds(component)
+            val ids = manager.getAppWidgetIds(ComponentName(appCtx, ModeGuardWidgetProvider::class.java))
             if (ids.isEmpty()) return
             val views = buildViews(appCtx, overrideMode)
-            for (id in ids) {
-                manager.updateAppWidget(id, views)
-            }
+            ids.forEach { manager.updateAppWidget(it, views) }
         }
 
         fun refreshAllDelayed(context: Context) {
@@ -109,9 +104,9 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         private fun buildViews(context: Context, overrideMode: GuardMode? = null): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_modeguard)
             val mode = overrideMode ?: DndController.getCurrentMode(context)
-            val hasAccess = ModeGuardPrefs.hasAccess(context)
-            val vipEnabled = ModeGuardPrefs.isVipEnabled(context)
-            val vipBypassTotal = ModeGuardPrefs.isVipBypassTotalSilent(context)
+            val hasAccess = AppPrefs.hasAccess(context)
+            val vipEnabled = AppPrefs.isVipEnabled(context)
+            val vipBypass = AppPrefs.isVipBypassTotalSilent(context)
 
             val (title, colorRes, subtitle) = when (mode) {
                 GuardMode.RING -> Triple("RING", R.color.mode_ring, "Normal ringer active")
@@ -120,84 +115,43 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
                 GuardMode.TOTAL_DND -> Triple(
                     "TOTAL DND",
                     R.color.mode_dnd,
-                    if (vipBypassTotal) "All muted • VIP allowed" else "Total silent (VIP muted)"
+                    if (vipBypass) "All muted • VIP allowed" else "Total silent (VIP muted)"
                 )
             }
 
-            val accentColor = ContextCompat.getColor(context, colorRes)
-            val inactiveColor = ContextCompat.getColor(context, R.color.text_secondary)
-            val proGold = ContextCompat.getColor(context, R.color.pro_gold)
-            val mutedColor = ContextCompat.getColor(context, R.color.text_muted)
+            val accent = ContextCompat.getColor(context, colorRes)
+            val inactive = ContextCompat.getColor(context, R.color.text_secondary)
+            val muted = ContextCompat.getColor(context, R.color.text_muted)
 
             views.setTextViewText(R.id.widget_mode_title, title)
-            views.setTextColor(R.id.widget_mode_title, accentColor)
-            views.setInt(R.id.widget_mode_dot, "setColorFilter", accentColor)
+            views.setTextColor(R.id.widget_mode_title, accent)
+            views.setInt(R.id.widget_mode_dot, "setColorFilter", accent)
             views.setTextViewText(R.id.widget_subtitle, subtitle)
 
-            val vipText = when {
-                !hasAccess -> "PRO LOCK"
-                mode == GuardMode.TOTAL_DND && !vipBypassTotal -> "ALL MUTED"
-                vipEnabled -> "VIP ON"
-                else -> "VIP OFF"
-            }
-            val vipColor = when {
-                !hasAccess -> mutedColor
-                mode == GuardMode.TOTAL_DND && !vipBypassTotal -> ContextCompat.getColor(context, R.color.mode_dnd)
-                vipEnabled -> proGold
-                else -> mutedColor
+            val (vipText, vipColor) = when {
+                !hasAccess -> "LOCKED" to muted
+                mode == GuardMode.TOTAL_DND && !vipBypass -> "ALL MUTED" to ContextCompat.getColor(context, R.color.mode_dnd)
+                vipEnabled -> "VIP ON" to ContextCompat.getColor(context, R.color.pro_gold)
+                else -> "VIP OFF" to muted
             }
             views.setTextViewText(R.id.widget_vip_badge, vipText)
             views.setTextColor(R.id.widget_vip_badge, vipColor)
 
-            // Button active states
-            styleButton(
-                views,
-                R.id.widget_btn_ring,
-                R.id.widget_icon_ring,
-                R.id.widget_label_ring,
-                mode == GuardMode.RING,
-                ContextCompat.getColor(context, R.color.mode_ring),
-                inactiveColor
-            )
-            styleButton(
-                views,
-                R.id.widget_btn_vibrate,
-                R.id.widget_icon_vibrate,
-                R.id.widget_label_vibrate,
-                mode == GuardMode.VIBRATE,
-                ContextCompat.getColor(context, R.color.mode_vibrate),
-                inactiveColor
-            )
-            styleButton(
-                views,
-                R.id.widget_btn_silent,
-                R.id.widget_icon_silent,
-                R.id.widget_label_silent,
-                mode == GuardMode.SILENT,
-                ContextCompat.getColor(context, R.color.mode_silent),
-                inactiveColor
-            )
-            styleButton(
-                views,
-                R.id.widget_btn_dnd,
-                R.id.widget_icon_dnd,
-                R.id.widget_label_dnd,
-                mode == GuardMode.TOTAL_DND,
-                ContextCompat.getColor(context, R.color.mode_dnd),
-                inactiveColor
-            )
+            styleButton(views, R.id.widget_btn_ring, R.id.widget_icon_ring, R.id.widget_label_ring, mode == GuardMode.RING, ContextCompat.getColor(context, R.color.mode_ring), inactive)
+            styleButton(views, R.id.widget_btn_vibrate, R.id.widget_icon_vibrate, R.id.widget_label_vibrate, mode == GuardMode.VIBRATE, ContextCompat.getColor(context, R.color.mode_vibrate), inactive)
+            styleButton(views, R.id.widget_btn_silent, R.id.widget_icon_silent, R.id.widget_label_silent, mode == GuardMode.SILENT, ContextCompat.getColor(context, R.color.mode_silent), inactive)
+            styleButton(views, R.id.widget_btn_dnd, R.id.widget_icon_dnd, R.id.widget_label_dnd, mode == GuardMode.TOTAL_DND, ContextCompat.getColor(context, R.color.mode_dnd), inactive)
 
-            // Click actions with explicit component + unique data URI so launchers never conflate buttons
-            val openAppIntent = PendingIntent.getActivity(
-                context,
-                100,
-                Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            views.setOnClickPendingIntent(
+                R.id.widget_header,
+                PendingIntent.getActivity(
+                    context, 100,
+                    Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             )
-            views.setOnClickPendingIntent(R.id.widget_header, openAppIntent)
-
             views.setOnClickPendingIntent(R.id.widget_btn_ring, broadcastIntent(context, ACTION_SET_RING, 101))
             views.setOnClickPendingIntent(R.id.widget_btn_vibrate, broadcastIntent(context, ACTION_SET_VIBRATE, 102))
             views.setOnClickPendingIntent(R.id.widget_btn_silent, broadcastIntent(context, ACTION_SET_SILENT, 103))
@@ -207,20 +161,15 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         }
 
         private fun styleButton(
-            views: RemoteViews,
-            containerId: Int,
-            iconId: Int,
-            labelId: Int,
-            isActive: Boolean,
-            activeColor: Int,
-            inactiveColor: Int
+            views: RemoteViews, containerId: Int, iconId: Int, labelId: Int,
+            active: Boolean, activeColor: Int, inactiveColor: Int
         ) {
             views.setInt(
                 containerId,
                 "setBackgroundResource",
-                if (isActive) R.drawable.bg_widget_btn_active else R.drawable.bg_widget_btn
+                if (active) R.drawable.bg_widget_btn_active else R.drawable.bg_widget_btn
             )
-            val tint = if (isActive) activeColor else inactiveColor
+            val tint = if (active) activeColor else inactiveColor
             views.setInt(iconId, "setColorFilter", tint)
             views.setTextColor(labelId, tint)
         }
@@ -232,9 +181,7 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
                 data = Uri.parse("modeguard://widget/$action")
             }
             return PendingIntent.getBroadcast(
-                context,
-                requestCode,
-                intent,
+                context, requestCode, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }

@@ -1,4 +1,4 @@
-package com.modeguard.aod
+package com.modeguard.aod.ui
 
 import android.animation.ObjectAnimator
 import android.app.KeyguardManager
@@ -24,6 +24,11 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.modeguard.aod.R
+import com.modeguard.aod.core.DndController
+import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.data.AppPrefs
+import com.modeguard.aod.service.ScreenMonitorService
 import kotlin.random.Random
 
 class AodModeOverlayActivity : AppCompatActivity() {
@@ -52,7 +57,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableWakeFlags()
 
-        // Keep AOD softly lit for its 10s display window.
         val lp = window.attributes
         lp.screenBrightness = 0.25f
         window.attributes = lp
@@ -68,7 +72,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
         root.setOnClickListener { dismissAod() }
         hideSystemBars()
-
         refreshAndRestartTimer()
     }
 
@@ -89,12 +92,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
                 addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             }
-            ContextCompat.registerReceiver(
-                this,
-                liveModeReceiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED
-            )
+            ContextCompat.registerReceiver(this, liveModeReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
             receiverRegistered = true
         }
         renderCurrentMode()
@@ -109,10 +107,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
         handler.removeCallbacks(delayedRefresh1)
         handler.removeCallbacks(delayedRefresh2)
         if (receiverRegistered) {
-            try {
-                unregisterReceiver(liveModeReceiver)
-            } catch (_: Exception) {
-            }
+            try { unregisterReceiver(liveModeReceiver) } catch (_: Exception) {}
             receiverRegistered = false
         }
         super.onPause()
@@ -160,9 +155,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
         content.animate().alpha(0f).setDuration(220L).withEndAction {
             disableWakeFlags()
             val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            if (km.isKeyguardLocked) {
-                ScreenMonitorService.markAodDismissedWhileLocked()
-            }
+            if (km.isKeyguardLocked) ScreenMonitorService.markAodDismissedWhileLocked()
             finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
@@ -171,8 +164,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
     private fun refreshAndRestartTimer() {
         renderCurrentMode()
-
-        // Subtle OLED burn-in pixel shift
         content.translationX = Random.nextInt(-22, 23).toFloat()
         content.translationY = Random.nextInt(-42, 43).toFloat()
         content.alpha = 0f
@@ -185,7 +176,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
             interpolator = LinearInterpolator()
             start()
         }
-
         handler.removeCallbacks(autoDismissRunnable)
         handler.postDelayed(autoDismissRunnable, DISPLAY_DURATION_MS)
     }
@@ -205,18 +195,17 @@ class AodModeOverlayActivity : AppCompatActivity() {
         modeLabel.text = label
         modeLabel.setTextColor(accentColor)
 
-        val vipCount = ModeGuardPrefs.getVipContacts(this).size
-        val vipEnabled = ModeGuardPrefs.isVipEnabled(this)
-        val vipBypassTotal = ModeGuardPrefs.isVipBypassTotalSilent(this)
+        val vipCount = AppPrefs.getVipContacts(this).size
+        val vipEnabled = AppPrefs.isVipEnabled(this)
+        val vipBypass = AppPrefs.isVipBypassTotalSilent(this)
 
         vipStatus.text = when {
-            mode == GuardMode.TOTAL_DND && !vipBypassTotal -> "Total Silent • Even VIP Calls Muted"
-            mode == GuardMode.TOTAL_DND && vipBypassTotal -> "Total Silent • VIP Calls Allowed"
-            !vipEnabled -> "VIP Call Override Off"
-            vipCount > 0 -> "VIP Shield On • $vipCount VIP Contact${if (vipCount == 1) "" else "s"}"
-            else -> "Repeat Caller Shield Active"
+            mode == GuardMode.TOTAL_DND && !vipBypass -> "Total Silent • Even VIP Muted"
+            mode == GuardMode.TOTAL_DND && vipBypass -> "Total Silent • VIP Allowed"
+            !vipEnabled -> "VIP Override Off"
+            vipCount > 0 -> "VIP Shield On • $vipCount Contact${if (vipCount == 1) "" else "s"}"
+            else -> "Repeat Caller Shield On"
         }
-
         progressBar.progressTintList = ColorStateList.valueOf(accentColor)
     }
 

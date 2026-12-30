@@ -11,8 +11,8 @@ android {
         applicationId = "com.modeguard.aod"
         minSdk = 27
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 5
+        versionName = "2.0.0"
     }
 
     buildTypes {

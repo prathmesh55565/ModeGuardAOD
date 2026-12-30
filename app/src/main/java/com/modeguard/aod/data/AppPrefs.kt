@@ -1,31 +1,34 @@
-package com.modeguard.aod
+package com.modeguard.aod.data
 
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class VipContact(
-    val name: String,
-    val phone: String
-)
+object AppPrefs {
+    private const val PREFS_NAME = "modeguard_prefs"
+    private const val LEGACY_PREFS_NAME = "modeguard_billing_prefs"
+    private const val KEY_MIGRATED = "legacy_migrated_v2"
 
-object ModeGuardPrefs {
-    private const val PREFS_NAME = "modeguard_billing_prefs"
     private const val KEY_TRIAL_START_MS = "trial_start_ms"
     private const val KEY_IS_SUBSCRIBED = "is_subscribed"
 
-    private const val KEY_AOD_ENABLED = "aod_enabled"
-    private const val KEY_MONITOR_RUNNING = "monitor_running"
+    private const val KEY_MONITOR_DESIRED = "monitor_desired"
+    private const val KEY_POCKET_MODE = "pocket_mode_enabled"
     private const val KEY_VIP_ENABLED = "vip_enabled"
     private const val KEY_TOTAL_SILENT_DND = "total_silent_dnd"
     private const val KEY_VIP_BYPASS_TOTAL_SILENT = "vip_bypass_total_silent"
     private const val KEY_REPEAT_CALLER_ENABLED = "repeat_caller_enabled"
     private const val KEY_VIP_CONTACTS = "vip_contacts_json"
+
     private const val KEY_LAST_CALL_NUMBER = "last_call_number"
     private const val KEY_LAST_CALL_TIME_MS = "last_call_time_ms"
     private const val KEY_PREV_FILTER = "prev_interruption_filter"
     private const val KEY_SAVED_RING_VOL = "saved_ring_vol"
     private const val KEY_SAVED_ALARM_VOL = "saved_alarm_vol"
+
+    // Diagnostics
+    private const val KEY_LAST_TRIGGER_TIME_MS = "diag_last_trigger_ms"
+    private const val KEY_LAST_TRIGGER_RESULT = "diag_last_trigger_result"
 
     private const val DAY_MS = 24L * 60L * 60L * 1000L
     private const val TRIAL_DURATION_MS = 3L * DAY_MS
@@ -34,8 +37,33 @@ object ModeGuardPrefs {
     const val NO_SAVED_VOLUME = -1
 
     private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { p ->
+            if (!p.getBoolean(KEY_MIGRATED, false)) {
+                migrateLegacyPrefs(context.applicationContext, p)
+            }
+        }
 
+    private fun migrateLegacyPrefs(appCtx: Context, target: android.content.SharedPreferences) {
+        val legacy = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = target.edit()
+        if (legacy.all.isNotEmpty()) {
+            legacy.all.forEach { (key, value) ->
+                when (value) {
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Long -> editor.putLong(key, value)
+                    is String -> editor.putString(key, value)
+                    is Float -> editor.putFloat(key, value)
+                }
+            }
+            if (legacy.contains("aod_enabled")) {
+                editor.putBoolean(KEY_MONITOR_DESIRED, legacy.getBoolean("aod_enabled", true))
+            }
+        }
+        editor.putBoolean(KEY_MIGRATED, true).apply()
+    }
+
+    // --- Trial & Billing ---
     fun ensureTrialInitialized(context: Context) {
         val p = prefs(context)
         if (!p.contains(KEY_TRIAL_START_MS)) {
@@ -44,7 +72,6 @@ object ModeGuardPrefs {
     }
 
     fun isSubscribed(context: Context): Boolean = prefs(context).getBoolean(KEY_IS_SUBSCRIBED, false)
-
     fun setSubscribed(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_IS_SUBSCRIBED, value).apply()
     }
@@ -52,36 +79,37 @@ object ModeGuardPrefs {
     fun isTrialActive(context: Context): Boolean {
         ensureTrialInitialized(context)
         val start = prefs(context).getLong(KEY_TRIAL_START_MS, System.currentTimeMillis())
-        return (System.currentTimeMillis() - start) < TRIAL_DURATION_MS
+        val now = System.currentTimeMillis()
+        // Reject obvious clock rollback attempts relative to stored start time.
+        if (now < start) return false
+        return (now - start) < TRIAL_DURATION_MS
     }
 
     fun remainingTrialDays(context: Context): Int {
         ensureTrialInitialized(context)
         val start = prefs(context).getLong(KEY_TRIAL_START_MS, System.currentTimeMillis())
-        val remainingMs = (TRIAL_DURATION_MS - (System.currentTimeMillis() - start)).coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
+        if (now < start) return 0
+        val remainingMs = (TRIAL_DURATION_MS - (now - start)).coerceAtLeast(0L)
         return ((remainingMs + DAY_MS - 1) / DAY_MS).toInt()
     }
 
     fun hasAccess(context: Context): Boolean = isSubscribed(context) || isTrialActive(context)
 
-    fun getPlanStatusLabel(context: Context): String {
-        return when {
-            isSubscribed(context) -> "Pro Active (₹20/year)"
-            isTrialActive(context) -> "3-Day Free Trial • ${remainingTrialDays(context)}d left"
-            else -> "Trial Expired • ₹20/year to unlock"
-        }
+    // --- AOD Monitor ---
+    fun isMonitorDesired(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MONITOR_DESIRED, false)
+    fun setMonitorDesired(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MONITOR_DESIRED, value).apply()
     }
 
-    fun isAodEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_AOD_ENABLED, true)
-    fun setAodEnabled(context: Context, value: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AOD_ENABLED, value).apply()
+    fun isPocketModeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_POCKET_MODE, false)
+    fun setPocketModeEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_POCKET_MODE, value).apply()
     }
 
-    fun isMonitorRunning(context: Context): Boolean = prefs(context).getBoolean(KEY_MONITOR_RUNNING, false)
-    fun setMonitorRunning(context: Context, value: Boolean) {
-        prefs(context).edit().putBoolean(KEY_MONITOR_RUNNING, value).apply()
-    }
-
+    // --- VIP & Total Silent DND ---
     fun isVipEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_VIP_ENABLED, true)
     fun setVipEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_VIP_ENABLED, value).apply()
@@ -93,7 +121,6 @@ object ModeGuardPrefs {
         prefs(context).edit().putBoolean(KEY_TOTAL_SILENT_DND, value).apply()
     }
 
-    // false = Total Silent DND mutes even VIP calls; true = VIP calls still ring loudly via alarm audio
     fun isVipBypassTotalSilent(context: Context): Boolean =
         prefs(context).getBoolean(KEY_VIP_BYPASS_TOTAL_SILENT, false)
     fun setVipBypassTotalSilent(context: Context, value: Boolean) {
@@ -106,6 +133,7 @@ object ModeGuardPrefs {
         prefs(context).edit().putBoolean(KEY_REPEAT_CALLER_ENABLED, value).apply()
     }
 
+    // --- Saved Audio / Filter States ---
     fun getSavedPreviousFilter(context: Context): Int =
         prefs(context).getInt(KEY_PREV_FILTER, NO_SAVED_FILTER)
     fun setSavedPreviousFilter(context: Context, filter: Int) {
@@ -124,85 +152,82 @@ object ModeGuardPrefs {
         prefs(context).edit().putInt(KEY_SAVED_ALARM_VOL, volume).apply()
     }
 
+    // --- Diagnostics ---
+    fun recordTrigger(context: Context, result: String) {
+        prefs(context).edit()
+            .putLong(KEY_LAST_TRIGGER_TIME_MS, System.currentTimeMillis())
+            .putString(KEY_LAST_TRIGGER_RESULT, result)
+            .apply()
+    }
+
+    fun getLastTriggerTimeMs(context: Context): Long =
+        prefs(context).getLong(KEY_LAST_TRIGGER_TIME_MS, 0L)
+
+    fun getLastTriggerResult(context: Context): String =
+        prefs(context).getString(KEY_LAST_TRIGGER_RESULT, "No triggers yet") ?: "No triggers yet"
+
+    // --- VIP Contacts ---
     fun getVipContacts(context: Context): List<VipContact> {
         val raw = prefs(context).getString(KEY_VIP_CONTACTS, "[]") ?: "[]"
-        val list = mutableListOf<VipContact>()
-        try {
+        return try {
             val array = JSONArray(raw)
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                val name = obj.optString("name").ifBlank { "VIP" }
-                val phone = obj.optString("phone")
-                if (phone.isNotBlank()) {
-                    list.add(VipContact(name, phone))
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val phone = obj.optString("phone")
+                    if (phone.isNotBlank()) {
+                        add(VipContact(obj.optString("name").ifBlank { phone }, phone))
+                    }
                 }
             }
         } catch (_: Exception) {
-            return emptyList()
+            emptyList()
         }
-        return list
     }
 
     fun addVipContact(context: Context, name: String, phone: String): Boolean {
-        val normalizedNew = normalizePhone(phone)
-        if (normalizedNew.length < 4) return false
+        val norm = PhoneUtils.normalize(phone)
+        if (norm.length < 4) return false
         val current = getVipContacts(context).toMutableList()
-        val exists = current.any { normalizePhone(it.phone) == normalizedNew }
-        if (exists) return false
+        if (current.any { PhoneUtils.normalize(it.phone) == norm }) return false
         current.add(VipContact(name.trim().ifBlank { phone.trim() }, phone.trim()))
         saveVipContacts(context, current)
         return true
     }
 
     fun removeVipContact(context: Context, phone: String) {
-        val target = normalizePhone(phone)
-        val filtered = getVipContacts(context).filterNot { normalizePhone(it.phone) == target }
-        saveVipContacts(context, filtered)
+        val target = PhoneUtils.normalize(phone)
+        saveVipContacts(context, getVipContacts(context).filterNot { PhoneUtils.normalize(it.phone) == target })
     }
 
     private fun saveVipContacts(context: Context, contacts: List<VipContact>) {
         val array = JSONArray()
-        for (c in contacts) {
-            val obj = JSONObject()
-            obj.put("name", c.name)
-            obj.put("phone", c.phone)
-            array.put(obj)
+        contacts.forEach { c ->
+            array.put(JSONObject().put("name", c.name).put("phone", c.phone))
         }
         prefs(context).edit().putString(KEY_VIP_CONTACTS, array.toString()).apply()
     }
 
     fun findMatchingVip(context: Context, incomingNumber: String?): VipContact? {
         if (incomingNumber.isNullOrBlank()) return null
-        val normIncoming = normalizePhone(incomingNumber)
-        if (normIncoming.length < 4) return null
-        return getVipContacts(context).firstOrNull {
-            val normVip = normalizePhone(it.phone)
-            normVip.length >= 4 && (normIncoming == normVip ||
-                normIncoming.endsWith(normVip) ||
-                normVip.endsWith(normIncoming))
-        }
+        return getVipContacts(context).firstOrNull { PhoneUtils.matches(incomingNumber, it.phone) }
     }
 
     fun checkAndRecordRepeatCaller(context: Context, incomingNumber: String?): Boolean {
         if (incomingNumber.isNullOrBlank()) return false
-        val normIncoming = normalizePhone(incomingNumber)
-        if (normIncoming.length < 4) return false
+        val norm = PhoneUtils.normalize(incomingNumber)
+        if (norm.length < 4) return false
 
         val p = prefs(context)
         val now = System.currentTimeMillis()
         val lastNumber = p.getString(KEY_LAST_CALL_NUMBER, null)
         val lastTime = p.getLong(KEY_LAST_CALL_TIME_MS, 0L)
 
-        val isRepeat = lastNumber == normIncoming && (now - lastTime) in 1_500L..REPEAT_CALL_WINDOW_MS
+        val isRepeat = lastNumber == norm && (now - lastTime) in 1_500L..REPEAT_CALL_WINDOW_MS
         p.edit()
-            .putString(KEY_LAST_CALL_NUMBER, normIncoming)
+            .putString(KEY_LAST_CALL_NUMBER, norm)
             .putLong(KEY_LAST_CALL_TIME_MS, now)
             .apply()
         return isRepeat
-    }
-
-    fun normalizePhone(raw: String): String {
-        val digits = raw.filter { it.isDigit() }
-        return if (digits.length > 10) digits.takeLast(10) else digits
     }
 }

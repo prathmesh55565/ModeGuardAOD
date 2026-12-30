@@ -1,4 +1,4 @@
-package com.modeguard.aod
+package com.modeguard.aod.service
 
 import android.app.KeyguardManager
 import android.app.Notification
@@ -14,53 +14,33 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.modeguard.aod.R
+import com.modeguard.aod.core.DndController
+import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.core.ProximityGuard
+import com.modeguard.aod.data.AppPrefs
+import com.modeguard.aod.ui.AodModeOverlayActivity
+import com.modeguard.aod.ui.MainActivity
+import com.modeguard.aod.widget.ModeGuardWidgetProvider
 
 class ScreenMonitorService : Service() {
 
-    private val handler = Handler(LooperProvider.mainLooper)
+    private val handler = Handler(Looper.getMainLooper())
     private var lastTriggerElapsedMs = 0L
     private var pendingLaunchRunnable: Runnable? = null
 
-    private val screenOffReceiver = object : BroadcastReceiver() {
+    private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    ModeGuardWidgetProvider.refreshAll(context)
-                    if (!ModeGuardPrefs.isAodEnabled(context)) return
-                    if (!ModeGuardPrefs.hasAccess(context)) return
-
-                    val now = SystemClock.elapsedRealtime()
-                    val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-
-                    // If user pressed power button while our AOD overlay was already showing,
-                    // let it close cleanly to pure black instead of immediately re-opening.
-                    if (AodModeOverlayActivity.isCurrentlyVisible) {
-                        ignoreNextScreenOff = false
-                        return
-                    }
-
-                    // If our 10s AOD just auto-dismissed (or was tapped off) and the OS is now
-                    // completing that single natural screen sleep while locked, skip once to avoid a loop.
-                    if (ignoreNextScreenOff && km.isKeyguardLocked) {
-                        ignoreNextScreenOff = false
-                        return
-                    }
-                    ignoreNextScreenOff = false
-
-                    // Short debounce only (500ms) for hardware bounce — never block rapid continuous testing.
-                    if (now - lastTriggerElapsedMs < DEBOUNCE_MS) return
-                    lastTriggerElapsedMs = now
-
-                    scheduleAodLaunch(context.applicationContext)
-                }
+                Intent.ACTION_SCREEN_OFF -> handleScreenOff(context.applicationContext)
 
                 Intent.ACTION_SCREEN_ON -> {
                     val now = SystemClock.elapsedRealtime()
-                    // Distinguish our own WakeLock screen-on from a real user wake.
                     if (now - lastAodLaunchElapsedMs > SELF_WAKE_WINDOW_MS) {
                         ignoreNextScreenOff = false
                         lastTriggerElapsedMs = 0L
@@ -71,7 +51,6 @@ class ScreenMonitorService : Service() {
                 }
 
                 Intent.ACTION_USER_PRESENT -> {
-                    // User unlocked the phone — guaranteed fresh state for next lock.
                     ignoreNextScreenOff = false
                     lastTriggerElapsedMs = 0L
                     updateNotification()
@@ -89,11 +68,51 @@ class ScreenMonitorService : Service() {
         }
     }
 
+    private fun handleScreenOff(appCtx: Context) {
+        ModeGuardWidgetProvider.refreshAll(appCtx)
+
+        if (!AppPrefs.isMonitorDesired(appCtx)) {
+            AppPrefs.recordTrigger(appCtx, "Skipped: monitor off")
+            return
+        }
+        if (!AppPrefs.hasAccess(appCtx)) {
+            AppPrefs.recordTrigger(appCtx, "Skipped: trial expired")
+            return
+        }
+        if (AodModeOverlayActivity.isCurrentlyVisible) {
+            ignoreNextScreenOff = false
+            AppPrefs.recordTrigger(appCtx, "Skipped: AOD already visible")
+            return
+        }
+
+        val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (ignoreNextScreenOff && km.isKeyguardLocked) {
+            ignoreNextScreenOff = false
+            return
+        }
+        ignoreNextScreenOff = false
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTriggerElapsedMs < DEBOUNCE_MS) return
+        lastTriggerElapsedMs = now
+
+        if (AppPrefs.isPocketModeEnabled(appCtx)) {
+            ProximityGuard.isCoveredAsync(appCtx) { covered ->
+                if (covered) {
+                    AppPrefs.recordTrigger(appCtx, "Skipped: pocket detected")
+                } else {
+                    scheduleAodLaunch(appCtx)
+                }
+            }
+        } else {
+            scheduleAodLaunch(appCtx)
+        }
+    }
+
     private fun scheduleAodLaunch(appCtx: Context) {
         pendingLaunchRunnable?.let { handler.removeCallbacks(it) }
 
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
-        // Hold a brief partial wake lock so the CPU does not suspend during the short handoff.
         val cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ModeGuardAOD:HandoffCpu")
         cpuLock.setReferenceCounted(false)
         try {
@@ -103,15 +122,14 @@ class ScreenMonitorService : Service() {
 
         val runnable = Runnable {
             try {
-                // Abort if the user already woke and unlocked the phone within the 120ms delay.
                 val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
                 if (pm.isInteractive && !km.isKeyguardLocked) {
+                    AppPrefs.recordTrigger(appCtx, "Skipped: device unlocked")
                     return@Runnable
                 }
 
                 lastAodLaunchElapsedMs = SystemClock.elapsedRealtime()
 
-                // Briefly wake the display so OEM lockscreens reliably show the 10s AOD every time.
                 @Suppress("DEPRECATION")
                 val screenLock = pm.newWakeLock(
                     PowerManager.SCREEN_DIM_WAKE_LOCK or
@@ -125,6 +143,7 @@ class ScreenMonitorService : Service() {
                 } catch (_: Exception) {
                 }
 
+                val mode = DndController.getCurrentMode(appCtx)
                 val overlayIntent = Intent(appCtx, AodModeOverlayActivity::class.java).apply {
                     addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -135,7 +154,9 @@ class ScreenMonitorService : Service() {
                     )
                 }
                 appCtx.startActivity(overlayIntent)
-            } catch (_: Exception) {
+                AppPrefs.recordTrigger(appCtx, "Shown ($mode)")
+            } catch (e: Exception) {
+                AppPrefs.recordTrigger(appCtx, "Launch failed: ${e.javaClass.simpleName}")
             } finally {
                 try {
                     if (cpuLock.isHeld) cpuLock.release()
@@ -149,9 +170,9 @@ class ScreenMonitorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
-        ModeGuardPrefs.setMonitorRunning(this, true)
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -160,12 +181,7 @@ class ScreenMonitorService : Service() {
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
         }
-        ContextCompat.registerReceiver(
-            this,
-            screenOffReceiver,
-            filter,
-            ContextCompat.RECEIVER_EXPORTED
-        )
+        ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -175,10 +191,10 @@ class ScreenMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         pendingLaunchRunnable?.let { handler.removeCallbacks(it) }
-        ModeGuardPrefs.setMonitorRunning(this, false)
         try {
-            unregisterReceiver(screenOffReceiver)
+            unregisterReceiver(systemReceiver)
         } catch (_: Exception) {
         }
         super.onDestroy()
@@ -198,10 +214,9 @@ class ScreenMonitorService : Service() {
                 "ModeGuard AOD Monitor",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Monitors screen-off events to show the 10-second ringer mode AOD."
+                description = "Keeps the 10-second ringer mode AOD ready when screen turns off."
             }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
@@ -211,11 +226,11 @@ class ScreenMonitorService : Service() {
             GuardMode.RING -> "RING"
             GuardMode.VIBRATE -> "VIBRATE"
             GuardMode.SILENT -> "SILENT"
-            GuardMode.TOTAL_DND -> "TOTAL SILENT DND"
+            GuardMode.TOTAL_DND -> "TOTAL DND"
         }
         val vipSuffix = when {
-            !ModeGuardPrefs.isVipEnabled(this) -> "VIP off"
-            mode == GuardMode.TOTAL_DND && !ModeGuardPrefs.isVipBypassTotalSilent(this) -> "All muted"
+            !AppPrefs.isVipEnabled(this) -> "VIP off"
+            mode == GuardMode.TOTAL_DND && !AppPrefs.isVipBypassTotalSilent(this) -> "All muted"
             else -> "VIP active"
         }
 
@@ -227,16 +242,12 @@ class ScreenMonitorService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("ModeGuard AOD • $modeText")
-            .setContentText("10s AOD ready • $vipSuffix")
+            .setContentTitle("ModeGuard • $modeText")
+            .setContentText("10s AOD active • $vipSuffix")
             .setSmallIcon(R.drawable.ic_shield)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .build()
-    }
-
-    private object LooperProvider {
-        val mainLooper get() = android.os.Looper.getMainLooper()
     }
 
     companion object {
@@ -245,6 +256,9 @@ class ScreenMonitorService : Service() {
         private const val DEBOUNCE_MS = 500L
         private const val LAUNCH_DELAY_MS = 120L
         private const val SELF_WAKE_WINDOW_MS = 2_000L
+
+        @Volatile
+        var isRunning = false
 
         @Volatile
         var ignoreNextScreenOff = false

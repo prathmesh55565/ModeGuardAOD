@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer soft sky glow ring -->
+    <path
+        android:fillColor="#2238BDF8"
+        android:pathData="M54,20a34,34 0 1,0 0,68a34,34 0 1,0 0,-68z" />
+    <!-- Shield silhouette -->
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M54,26L32,35v18c0,13.8 9.4,26.6 22,30 12.6,-3.4 22,-16.2 22,-30V35L54,26z" />
+    <!-- Inner dark core -->
+    <path
+        android:fillColor="#FF090C12"
+        android:pathData="M54,32L37,39v14c0,10.5 7.2,20.2 17,23 9.8,-2.8 17,-12.5 17,-23V39L54,32z" />
+    <!-- Minimal glowing dot (AOD mode pulse) -->
+    <path
+        android:fillColor="#FF34D399"
+        android:pathData="M54,46a7,7 0 1,0 0,14a7,7 0 1,0 0,-14z" />
+</vector>

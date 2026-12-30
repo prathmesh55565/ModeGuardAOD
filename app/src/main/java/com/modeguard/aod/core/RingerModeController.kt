@@ -763,7 +763,11 @@ object RingerModeController {
      * Temporarily lifts INTERRUPTION_FILTER_NONE during an active VIP breakthrough call,
      * routed through the same single-writer lock & self-echo suppression window.
      */
-    fun liftTotalDndForVip(context: Context, source: String = "vip_alert") {
+    fun liftTotalDndForVip(
+        context: Context,
+        source: String = "vip_alert",
+        onLifted: (() -> Unit)? = null
+    ) {
         val appCtx = context.applicationContext
         val myEpoch = epochCounter.incrementAndGet()
         controllerScope.launch {
@@ -787,6 +791,7 @@ object RingerModeController {
                         actualFilter = nm.currentInterruptionFilter,
                         error = "NONE"
                     )
+                    onLifted?.invoke()
                 } catch (e: SecurityException) {
                     ObservabilityManager.recordNonFatal(appCtx, "vip_lift_dnd", e)
                 } finally {

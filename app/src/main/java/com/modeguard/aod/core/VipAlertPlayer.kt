@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
@@ -32,9 +33,45 @@ object VipAlertPlayer {
     private var mediaPlayer: MediaPlayer? = null
     private var fallbackRingtone: Ringtone? = null
     private var vibrator: Vibrator? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile
     private var isPlaying = false
     private val handler = Handler(Looper.getMainLooper())
     private var autoStopRunnable: Runnable? = null
+
+    /**
+     * Returns the loud target alarm volume (full maxAlarm) whenever the current volume is below max,
+     * or null if no adjustment is needed or maxAlarm is invalid.
+     */
+    internal fun computeTargetAlarmVolume(currentAlarm: Int, maxAlarm: Int): Int? {
+        if (maxAlarm <= 0) return null
+        return if (currentAlarm < maxAlarm) maxAlarm else null
+    }
+
+    private fun ensureLoudAlarmVolume(appCtx: Context, am: AudioManager) {
+        try {
+            if (am.isStreamMute(AudioManager.STREAM_ALARM)) {
+                am.adjustStreamVolume(AudioManager.STREAM_ALARM, AudioManager.ADJUST_UNMUTE, 0)
+            }
+            val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            val currentAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            val targetAlarm = computeTargetAlarmVolume(currentAlarm, maxAlarm)
+            if (targetAlarm != null) {
+                if (AppPrefs.getSavedAlarmVolume(appCtx) == AppPrefs.NO_SAVED_VOLUME) {
+                    AppPrefs.setSavedAlarmVolume(appCtx, currentAlarm)
+                }
+                am.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarm, 0)
+                val actualAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                ObservabilityManager.breadcrumb(
+                    appCtx,
+                    "vip_audio",
+                    "Boosted alarm volume prev=$currentAlarm target=$targetAlarm actual=$actualAlarm max=$maxAlarm"
+                )
+            }
+        } catch (e: SecurityException) {
+            ObservabilityManager.recordNonFatal(appCtx, "vip_audio_vol", e)
+        }
+    }
 
     fun startAlert(
         context: Context,
@@ -49,24 +86,14 @@ object VipAlertPlayer {
 
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-        if (!isTest) {
-            RingerModeController.liftTotalDndForVip(appCtx, source = "vip_alert")
-        }
+        ensureLoudAlarmVolume(appCtx, am)
 
-        try {
-            val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val currentAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM)
-            if (currentAlarm == 0 && maxAlarm > 0) {
-                AppPrefs.setSavedAlarmVolume(appCtx, currentAlarm)
-                am.setStreamVolume(
-                    AudioManager.STREAM_ALARM,
-                    (maxAlarm * 0.75).toInt().coerceAtLeast(1),
-                    0
-                )
-                ObservabilityManager.breadcrumb(appCtx, "vip_audio", "Alarm volume was 0 -> temporarily raised")
+        if (!isTest) {
+            RingerModeController.liftTotalDndForVip(appCtx, source = "vip_alert") {
+                if (isPlaying) {
+                    ensureLoudAlarmVolume(appCtx, am)
+                }
             }
-        } catch (e: SecurityException) {
-            ObservabilityManager.recordNonFatal(appCtx, "vip_audio_vol", e)
         }
 
         val ringtoneUri = resolveOriginalRingtoneUri(appCtx, incomingNumber)
@@ -75,11 +102,24 @@ object VipAlertPlayer {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
+        try {
+            val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(audioAttributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener { /* Keep playing VIP breakthrough alert regardless of transient focus */ }
+                .build()
+            am.requestAudioFocus(focusReq)
+            audioFocusRequest = focusReq
+        } catch (_: Exception) {
+        }
+
         var started = false
         if (ringtoneUri != null) {
             try {
                 mediaPlayer = MediaPlayer().apply {
                     setAudioAttributes(audioAttributes)
+                    setVolume(1.0f, 1.0f)
                     setDataSource(appCtx, ringtoneUri)
                     isLooping = true
                     setOnErrorListener { mp, _, _ ->
@@ -88,6 +128,7 @@ object VipAlertPlayer {
                         true
                     }
                     prepare()
+                    setVolume(1.0f, 1.0f)
                     start()
                 }
                 started = true
@@ -98,18 +139,24 @@ object VipAlertPlayer {
         }
 
         if (!started) {
-            val fallbackUri = ringtoneUri
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            if (fallbackUri != null) {
+            val candidates = listOfNotNull(
+                ringtoneUri,
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ).distinct()
+            for (candidate in candidates) {
                 try {
-                    val rt = RingtoneManager.getRingtone(appCtx, fallbackUri)
+                    val rt = RingtoneManager.getRingtone(appCtx, candidate)
                     if (rt != null) {
                         rt.audioAttributes = audioAttributes
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) rt.isLooping = true
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            rt.isLooping = true
+                            rt.volume = 1.0f
+                        }
                         rt.play()
                         fallbackRingtone = rt
                         started = true
+                        break
                     }
                 } catch (_: Exception) {
                     fallbackRingtone = null
@@ -179,6 +226,15 @@ object VipAlertPlayer {
 
         try { fallbackRingtone?.stop() } catch (_: Exception) {}
         fallbackRingtone = null
+
+        audioFocusRequest?.let { req ->
+            try {
+                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                am.abandonAudioFocusRequest(req)
+            } catch (_: Exception) {
+            }
+        }
+        audioFocusRequest = null
 
         try { vibrator?.cancel() } catch (_: Exception) {}
         vibrator = null

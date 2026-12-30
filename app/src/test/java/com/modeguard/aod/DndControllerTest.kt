@@ -292,4 +292,61 @@ class DndControllerTest {
             )
         )
     }
+
+    @Test
+    fun `needsNormalBridgeForSilent handles VIBRATE, split-brain, NORMAL, and active call guard`() {
+        assertTrue(
+            RingerModeController.needsNormalBridgeForSilent(
+                targetMode = GuardMode.SILENT,
+                currentRinger = AudioManager.RINGER_MODE_VIBRATE,
+                modeRingerSetting = AudioManager.RINGER_MODE_VIBRATE,
+                audioMode = AudioManager.MODE_NORMAL
+            )
+        )
+        // Split-brain: external is already SILENT(0) while Settings.Global mode_ringer is still VIBRATE(1).
+        assertTrue(
+            RingerModeController.needsNormalBridgeForSilent(
+                targetMode = GuardMode.SILENT,
+                currentRinger = AudioManager.RINGER_MODE_SILENT,
+                modeRingerSetting = AudioManager.RINGER_MODE_VIBRATE,
+                audioMode = AudioManager.MODE_NORMAL
+            )
+        )
+        // Already NORMAL -> SILENT needs no bridge.
+        assertFalse(
+            RingerModeController.needsNormalBridgeForSilent(
+                targetMode = GuardMode.SILENT,
+                currentRinger = AudioManager.RINGER_MODE_NORMAL,
+                modeRingerSetting = AudioManager.RINGER_MODE_NORMAL,
+                audioMode = AudioManager.MODE_NORMAL
+            )
+        )
+        // Already SILENT & mode_ringer=SILENT needs no bridge.
+        assertFalse(
+            RingerModeController.needsNormalBridgeForSilent(
+                targetMode = GuardMode.SILENT,
+                currentRinger = AudioManager.RINGER_MODE_SILENT,
+                modeRingerSetting = AudioManager.RINGER_MODE_SILENT,
+                audioMode = AudioManager.MODE_NORMAL
+            )
+        )
+        // Never bridge through NORMAL during an active or ringing call.
+        assertFalse(
+            RingerModeController.needsNormalBridgeForSilent(
+                targetMode = GuardMode.SILENT,
+                currentRinger = AudioManager.RINGER_MODE_VIBRATE,
+                modeRingerSetting = AudioManager.RINGER_MODE_VIBRATE,
+                audioMode = AudioManager.MODE_RINGTONE
+            )
+        )
+        // Never bridge for non-SILENT targets.
+        assertFalse(
+            RingerModeController.needsNormalBridgeForSilent(
+                targetMode = GuardMode.VIBRATE,
+                currentRinger = AudioManager.RINGER_MODE_VIBRATE,
+                modeRingerSetting = AudioManager.RINGER_MODE_VIBRATE,
+                audioMode = AudioManager.MODE_NORMAL
+            )
+        )
+    }
 }

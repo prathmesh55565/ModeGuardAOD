@@ -77,6 +77,7 @@ object RingerModeController {
     const val LOG_TAG = "ModeGuardModeSync"
     const val SELF_ECHO_SUPPRESSION_MS = 900L
     const val FILTER_TO_RINGER_DELAY_MS = 160L
+    const val BRIDGE_NORMAL_DELAY_MS = 120L
     const val SETTLE_VERIFY_DELAY_MS = 260L
     const val POST_VERIFY_RECONCILE_MS = 950L
 
@@ -387,6 +388,26 @@ object RingerModeController {
     }
 
     /**
+     * Pure check for AOSP ZenModeHelper.onSetRingerModeExternal() quirk:
+     * when ringerModeInternal is RINGER_MODE_VIBRATE, calling setRingerMode(RINGER_MODE_SILENT)
+     * directly updates ringerModeExternal to SILENT while returning ringerModeInternal = VIBRATE.
+     * Bridging briefly via RINGER_MODE_NORMAL (only when AudioManager.mode == MODE_NORMAL) clears
+     * isVibrate so both external and internal ringer modes land cleanly on SILENT.
+     */
+    fun needsNormalBridgeForSilent(
+        targetMode: GuardMode,
+        currentRinger: Int,
+        modeRingerSetting: Int,
+        audioMode: Int = AudioManager.MODE_NORMAL
+    ): Boolean {
+        if (targetMode != GuardMode.SILENT) return false
+        if (audioMode != AudioManager.MODE_NORMAL) return false
+        if (currentRinger == AudioManager.RINGER_MODE_VIBRATE) return true
+        return currentRinger == AudioManager.RINGER_MODE_SILENT &&
+            modeRingerSetting == AudioManager.RINGER_MODE_VIBRATE
+    }
+
+    /**
      * Pure 900ms self-echo suppression check.
      */
     fun isWithinSelfEchoWindow(
@@ -491,6 +512,36 @@ object RingerModeController {
                                             detail = "DND access revoked after clearing filter",
                                             source = source
                                         )
+                                    }
+                                    markControllerWrite(targetMode)
+                                }
+                                val ringerBeforeSilent = am.ringerMode
+                                val modeRingerSetting = safeInt {
+                                    Settings.Global.getInt(appCtx.contentResolver, "mode_ringer", -1)
+                                }
+                                val audioMode = safeInt { am.mode }.takeIf { it >= 0 }
+                                    ?: AudioManager.MODE_NORMAL
+                                if (needsNormalBridgeForSilent(
+                                        targetMode = targetMode,
+                                        currentRinger = ringerBeforeSilent,
+                                        modeRingerSetting = modeRingerSetting,
+                                        audioMode = audioMode
+                                    )
+                                ) {
+                                    // Step through NORMAL briefly so AOSP ZenModeHelper clears isVibrate
+                                    // and transitions both external AND internal ringer modes to SILENT.
+                                    am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                                    logModeSync(
+                                        appCtx = appCtx,
+                                        source = source,
+                                        requested = "SILENT_BRIDGE_NORMAL",
+                                        actualRinger = am.ringerMode,
+                                        actualFilter = nm.currentInterruptionFilter,
+                                        error = "NONE"
+                                    )
+                                    delay(BRIDGE_NORMAL_DELAY_MS)
+                                    if (epochCounter.get() != myEpoch) {
+                                        return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
                                     }
                                     markControllerWrite(targetMode)
                                 }

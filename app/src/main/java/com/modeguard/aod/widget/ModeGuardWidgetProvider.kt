@@ -82,7 +82,7 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         }
 
         // Safety cap so goAsync() always releases cleanly.
-        mainHandler.postDelayed(safetyRunnable, 2_000L)
+        mainHandler.postDelayed(safetyRunnable, 2_500L)
 
         widgetScope.launch {
             try {

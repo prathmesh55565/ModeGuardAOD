@@ -14,6 +14,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
@@ -29,10 +30,7 @@ import com.modeguard.aod.core.SubscriptionManager
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.ScreenMonitorService
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,7 +44,6 @@ class MainActivity : AppCompatActivity() {
         private set
 
     private lateinit var bottomNav: BottomNavigationView
-    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applySavedThemeMode(this)
@@ -104,7 +101,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        uiScope.cancel()
         subscriptionManager.destroy()
         super.onDestroy()
     }
@@ -131,7 +127,7 @@ class MainActivity : AppCompatActivity() {
             return false
         }
 
-        uiScope.launch {
+        lifecycleScope.launch {
             val result = RingerModeController.applyMode(this@MainActivity, mode, callerSource)
             refreshActiveTab()
             if (!result.verified && result.reason != ModeFailureReason.CANCELLED) {
@@ -238,7 +234,7 @@ class MainActivity : AppCompatActivity() {
     fun restorePurchases() {
         toast("Checking purchases…")
         subscriptionManager.connectBilling()
-        uiScope.launch {
+        lifecycleScope.launch {
             val eval = withContext(Dispatchers.IO) {
                 EntitlementRepository.evaluateLocal(this@MainActivity)
             }

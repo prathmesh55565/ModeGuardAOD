@@ -192,6 +192,16 @@ class DndControllerTest {
             )
         )
         assertEquals(
+            ModeFailureReason.OEM_FORCED_VIBRATE,
+            RingerModeController.classifySwitchOutcome(
+                target = GuardMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALL,
+                ringerMode = AudioManager.RINGER_MODE_SILENT,
+                totalSilentFlag = false,
+                modeRingerSetting = AudioManager.RINGER_MODE_VIBRATE
+            )
+        )
+        assertEquals(
             ModeFailureReason.OEM_REVERT,
             RingerModeController.classifySwitchOutcome(
                 target = GuardMode.SILENT,

@@ -158,23 +158,18 @@ class VipFragment : Fragment(), RefreshableTab {
             avatarsDynamic.addView(item)
         }
 
-        renderRecentBreakthroughs(ctx, contacts)
+        renderRecentBreakthroughs(ctx)
     }
 
-    private fun renderRecentBreakthroughs(ctx: android.content.Context, vips: List<VipContact>) {
-        val region = PhoneUtils.detectDefaultRegion(ctx)
-        val entries = AppPrefs.getRecentCallsMap(ctx)
-            .flatMap { (number, times) -> times.map { ts -> number to ts } }
-            .sortedByDescending { it.second }
-            .take(2)
+    private fun renderRecentBreakthroughs(ctx: android.content.Context) {
+        val entries = AppPrefs.getRecentBreakthroughs(ctx).take(2)
 
         recentContainer.removeAllViews()
         recentEmpty.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
 
-        entries.forEachIndexed { idx, (number, ts) ->
-            val matchedName = vips.firstOrNull { PhoneUtils.matches(number, it.phoneE164, region) }?.name
-            val label = matchedName ?: number
-            val relTime = DateUtils.getRelativeTimeSpanString(ts).toString()
+        entries.forEachIndexed { idx, entry ->
+            val label = entry.label.ifBlank { entry.phoneE164 }
+            val relTime = DateUtils.getRelativeTimeSpanString(entry.timestampMs).toString()
 
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL

@@ -162,12 +162,32 @@ class SubscriptionManager(
                     snap != null && EntitlementRepository.evaluateLocal(context).hasAccess
                 )
             } else {
-                // Only fall back to local acknowledgement when server endpoint is unreachable/unconfigured.
-                ObservabilityManager.breadcrumb(context, "billing", "Server verify deferred; keeping local ack safe")
-                if (!purchase.isAcknowledged) acknowledgePurchase(purchase)
+                val err = verifyResult.exceptionOrNull()
+                if (isExplicitServerRejection(err)) {
+                    ObservabilityManager.breadcrumb(
+                        context,
+                        "billing",
+                        "Server rejected purchase verification; refusing local ack"
+                    )
+                    AppPrefs.setSubscribed(context, false)
+                } else {
+                    // Only fall back to local acknowledgement when server endpoint is unreachable/unconfigured.
+                    ObservabilityManager.breadcrumb(context, "billing", "Server verify deferred; keeping local ack safe")
+                    if (!purchase.isAcknowledged) acknowledgePurchase(purchase)
+                }
             }
             onStatusChanged()
         }
+    }
+
+    private fun isExplicitServerRejection(error: Throwable?): Boolean {
+        val code = (error as? com.google.firebase.functions.FirebaseFunctionsException)?.code
+            ?: return false
+        return code == com.google.firebase.functions.FirebaseFunctionsException.Code.ALREADY_EXISTS ||
+            code == com.google.firebase.functions.FirebaseFunctionsException.Code.PERMISSION_DENIED ||
+            code == com.google.firebase.functions.FirebaseFunctionsException.Code.INVALID_ARGUMENT ||
+            code == com.google.firebase.functions.FirebaseFunctionsException.Code.FAILED_PRECONDITION ||
+            code == com.google.firebase.functions.FirebaseFunctionsException.Code.UNAUTHENTICATED
     }
 
     private fun acknowledgePurchase(purchase: Purchase) {

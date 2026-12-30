@@ -77,8 +77,12 @@ object RingerModeController {
     const val LOG_TAG = "ModeGuardModeSync"
     const val SELF_ECHO_SUPPRESSION_MS = 900L
     const val FILTER_TO_RINGER_DELAY_MS = 160L
+    const val DND_CLEAR_TIMEOUT_MS = 500L
     const val BRIDGE_NORMAL_DELAY_MS = 120L
-    const val SETTLE_VERIFY_DELAY_MS = 260L
+    const val BRIDGE_NORMAL_TIMEOUT_MS = 500L
+    const val BRIDGE_SETTLE_MARGIN_MS = 40L
+    const val STATE_POLL_INTERVAL_MS = 40L
+    const val SETTLE_VERIFY_DELAY_MS = 320L
     const val POST_VERIFY_RECONCILE_MS = 950L
 
     private val singleThreadExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -304,8 +308,15 @@ object RingerModeController {
         target: GuardMode,
         interruptionFilter: Int,
         ringerMode: Int,
-        totalSilentFlag: Boolean
+        totalSilentFlag: Boolean,
+        modeRingerSetting: Int = -1
     ): ModeFailureReason {
+        if (target == GuardMode.SILENT &&
+            ringerMode == AudioManager.RINGER_MODE_SILENT &&
+            modeRingerSetting == AudioManager.RINGER_MODE_VIBRATE
+        ) {
+            return ModeFailureReason.OEM_FORCED_VIBRATE
+        }
         if (matchesTargetState(interruptionFilter, ringerMode, target, totalSilentFlag)) {
             return ModeFailureReason.NONE
         }
@@ -498,7 +509,9 @@ object RingerModeController {
                             GuardMode.SILENT -> {
                                 if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
                                     nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                                    delay(FILTER_TO_RINGER_DELAY_MS)
+                                    awaitOsCondition(DND_CLEAR_TIMEOUT_MS, myEpoch) {
+                                        !isSystemDndFilterOn(nm.currentInterruptionFilter)
+                                    }
                                     if (epochCounter.get() != myEpoch) {
                                         return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
                                     }
@@ -516,9 +529,7 @@ object RingerModeController {
                                     markControllerWrite(targetMode)
                                 }
                                 val ringerBeforeSilent = am.ringerMode
-                                val modeRingerSetting = safeInt {
-                                    Settings.Global.getInt(appCtx.contentResolver, "mode_ringer", -1)
-                                }
+                                val modeRingerSetting = readModeRingerSetting(appCtx)
                                 val audioMode = safeInt { am.mode }.takeIf { it >= 0 }
                                     ?: AudioManager.MODE_NORMAL
                                 if (needsNormalBridgeForSilent(
@@ -528,18 +539,36 @@ object RingerModeController {
                                         audioMode = audioMode
                                     )
                                 ) {
-                                    // Step through NORMAL briefly so AOSP ZenModeHelper clears isVibrate
-                                    // and transitions both external AND internal ringer modes to SILENT.
+                                    // Step through NORMAL until AudioService actually commits NORMAL
+                                    // (avoiding blind 120ms races where ZenModeHelper still sees isVibrate=true).
                                     am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                                    val normalSettled = awaitOsCondition(BRIDGE_NORMAL_TIMEOUT_MS, myEpoch) {
+                                        am.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
+                                            readModeRingerSetting(appCtx) != AudioManager.RINGER_MODE_VIBRATE
+                                    }
+                                    if (epochCounter.get() != myEpoch) {
+                                        return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                                    }
                                     logModeSync(
                                         appCtx = appCtx,
                                         source = source,
                                         requested = "SILENT_BRIDGE_NORMAL",
                                         actualRinger = am.ringerMode,
                                         actualFilter = nm.currentInterruptionFilter,
-                                        error = "NONE"
+                                        error = if (normalSettled) "NONE" else "BRIDGE_WAIT_TIMEOUT"
                                     )
-                                    delay(BRIDGE_NORMAL_DELAY_MS)
+                                    delay(BRIDGE_SETTLE_MARGIN_MS)
+                                    if (epochCounter.get() != myEpoch) {
+                                        return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                                    }
+                                    markControllerWrite(targetMode)
+                                } else if (ringerBeforeSilent == AudioManager.RINGER_MODE_NORMAL &&
+                                    modeRingerSetting == AudioManager.RINGER_MODE_VIBRATE
+                                ) {
+                                    // Previous NORMAL transition is still propagating internally; wait briefly.
+                                    awaitOsCondition(BRIDGE_NORMAL_TIMEOUT_MS, myEpoch) {
+                                        readModeRingerSetting(appCtx) != AudioManager.RINGER_MODE_VIBRATE
+                                    }
                                     if (epochCounter.get() != myEpoch) {
                                         return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
                                     }
@@ -551,7 +580,9 @@ object RingerModeController {
                             GuardMode.VIBRATE -> {
                                 if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
                                     nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                                    delay(FILTER_TO_RINGER_DELAY_MS)
+                                    awaitOsCondition(DND_CLEAR_TIMEOUT_MS, myEpoch) {
+                                        !isSystemDndFilterOn(nm.currentInterruptionFilter)
+                                    }
                                     if (epochCounter.get() != myEpoch) {
                                         return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
                                     }
@@ -563,7 +594,9 @@ object RingerModeController {
                             GuardMode.RING -> {
                                 if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
                                     nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                                    delay(FILTER_TO_RINGER_DELAY_MS)
+                                    awaitOsCondition(DND_CLEAR_TIMEOUT_MS, myEpoch) {
+                                        !isSystemDndFilterOn(nm.currentInterruptionFilter)
+                                    }
                                     if (epochCounter.get() != myEpoch) {
                                         return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
                                     }
@@ -599,8 +632,15 @@ object RingerModeController {
 
                     val actualFilter = nm.currentInterruptionFilter
                     val actualRinger = am.ringerMode
+                    val actualModeRinger = readModeRingerSetting(appCtx)
                     val isTotalTarget = targetMode == GuardMode.TOTAL_DND
-                    val reason = classifySwitchOutcome(targetMode, actualFilter, actualRinger, isTotalTarget)
+                    val reason = classifySwitchOutcome(
+                        target = targetMode,
+                        interruptionFilter = actualFilter,
+                        ringerMode = actualRinger,
+                        totalSilentFlag = isTotalTarget,
+                        modeRingerSetting = actualModeRinger
+                    )
                     val verified = reason == ModeFailureReason.NONE
 
                     if (verified) {
@@ -988,6 +1028,28 @@ object RingerModeController {
             Log.w(LOG_TAG, msg)
         }
         ObservabilityManager.breadcrumb(appCtx, LOG_TAG, msg)
+    }
+
+    private fun readModeRingerSetting(appCtx: Context): Int =
+        safeInt { Settings.Global.getInt(appCtx.contentResolver, "mode_ringer", -1) }
+
+    /**
+     * Bounded state-confirmation wait (never retries OS writes): returns early as soon as
+     * the OS reports the prerequisite transition settled, or false on timeout/stale epoch.
+     */
+    private suspend fun awaitOsCondition(
+        timeoutMs: Long,
+        expectedEpoch: Long,
+        pollMs: Long = STATE_POLL_INTERVAL_MS,
+        predicate: () -> Boolean
+    ): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (epochCounter.get() != expectedEpoch) return false
+            if (predicate()) return true
+            delay(pollMs)
+        }
+        return epochCounter.get() == expectedEpoch && predicate()
     }
 
     private inline fun safeInt(block: () -> Int): Int = try {

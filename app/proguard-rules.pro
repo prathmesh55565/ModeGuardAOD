@@ -3,6 +3,7 @@
 -keep class com.modeguard.aod.ModeGuardApplication { *; }
 -keep class com.modeguard.aod.widget.ModeGuardWidgetProvider { *; }
 -keep class com.modeguard.aod.service.CallMonitorReceiver { *; }
+-keep class com.modeguard.aod.service.VipAlertStopReceiver { *; }
 -keep class com.modeguard.aod.service.BootReceiver { *; }
 -keep class com.modeguard.aod.service.ScreenMonitorService { *; }
 -keep class com.modeguard.aod.service.SyncWorker { *; }

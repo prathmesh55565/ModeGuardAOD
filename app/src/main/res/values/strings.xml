@@ -63,7 +63,7 @@
     <string name="setup_status_label">System Status</string>
     <string name="setup_restore">Restore Purchase</string>
     <string name="setup_data">Export / Delete Data</string>
-    <string name="setup_footer">Privacy Policy  •  v2.1.0 by Anti Gravity Labs</string>
+    <string name="setup_footer">Privacy Policy  •  v2.1.5 by Anti Gravity Labs</string>
 
     <!-- Account Sheet -->
     <string name="account_subscribe">Continue — ₹20 / year</string>

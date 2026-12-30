@@ -45,6 +45,7 @@ object AppPrefs {
     private const val KEY_VIP_CONTACTS = "vip_contacts_json"
     private const val KEY_SYNC_QUEUE = "offline_sync_queue_json"
     private const val KEY_CALL_HISTORY_JSON = "recent_calls_json"
+    private const val KEY_RECENT_BREAKTHROUGHS_JSON = "recent_breakthroughs_json"
     private const val KEY_PREV_FILTER = "prev_interruption_filter"
     private const val KEY_SAVED_RING_VOL = "saved_ring_vol"
     private const val KEY_SAVED_ALARM_VOL = "saved_alarm_vol"
@@ -553,14 +554,83 @@ object AppPrefs {
         return map
     }
 
-    fun saveRecentCallsMap(context: Context, map: Map<String, List<Long>>) {
+    fun saveRecentCallsMap(
+        context: Context,
+        map: Map<String, List<Long>>,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = 15L * 60L * 1000L,
+        maxNumbers: Int = 50
+    ) {
+        val pruned = map.entries
+            .map { (key, list) ->
+                key to list.filter { ts -> ts in (nowMs - maxAgeMs)..nowMs }.takeLast(10)
+            }
+            .filter { it.second.isNotEmpty() }
+            .sortedByDescending { it.second.maxOrNull() ?: 0L }
+            .take(maxNumbers)
+
         val obj = JSONObject()
-        map.forEach { (key, list) ->
+        pruned.forEach { (key, list) ->
             val arr = JSONArray()
             list.forEach { arr.put(it) }
             obj.put(key, arr)
         }
         prefs(context).edit().putString(KEY_CALL_HISTORY_JSON, obj.toString()).apply()
+    }
+
+    // --- Recent Actual Breakthroughs (VIP & repeat-caller alerts only, capped at 20) ---
+    data class BreakthroughEntry(
+        val label: String,
+        val phoneE164: String,
+        val timestampMs: Long,
+        val reason: String
+    )
+
+    fun recordBreakthrough(
+        context: Context,
+        label: String,
+        phoneE164: String,
+        timestampMs: Long = System.currentTimeMillis(),
+        reason: String
+    ) {
+        val existing = getRecentBreakthroughs(context).toMutableList()
+        existing.add(0, BreakthroughEntry(label, phoneE164, timestampMs, reason))
+        val trimmed = existing.take(20)
+        val arr = JSONArray()
+        trimmed.forEach { entry ->
+            arr.put(
+                JSONObject()
+                    .put("label", entry.label)
+                    .put("phoneE164", entry.phoneE164)
+                    .put("timestampMs", entry.timestampMs)
+                    .put("reason", entry.reason)
+            )
+        }
+        prefs(context).edit().putString(KEY_RECENT_BREAKTHROUGHS_JSON, arr.toString()).apply()
+    }
+
+    fun getRecentBreakthroughs(context: Context): List<BreakthroughEntry> {
+        val raw = prefs(context).getString(KEY_RECENT_BREAKTHROUGHS_JSON, "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val ts = o.optLong("timestampMs", 0L)
+                    if (ts <= 0L) continue
+                    add(
+                        BreakthroughEntry(
+                            label = o.optString("label").ifBlank { o.optString("phoneE164") },
+                            phoneE164 = o.optString("phoneE164"),
+                            timestampMs = ts,
+                            reason = o.optString("reason")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     // --- Offline-First Sync Queue (Last-Write-Wins by updatedAt) ---
@@ -577,6 +647,14 @@ object AppPrefs {
         queue.removeAll { it.entityId == entityId && (it.entityType == entityType || (entityType.startsWith("vip_") && it.entityType.startsWith("vip_"))) }
         queue.add(SyncQueueItem(entityType, entityId, version, updatedAt, payloadJson))
         saveSyncQueue(context, queue)
+
+        // Trigger an immediate connected sync when Firebase is configured (no-op if WorkManager unavailable).
+        try {
+            if (com.google.firebase.FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+                com.modeguard.aod.service.SyncWorker.enqueueImmediateSync(context.applicationContext)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun getSyncQueue(context: Context): List<SyncQueueItem> {

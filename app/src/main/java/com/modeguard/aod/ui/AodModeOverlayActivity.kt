@@ -20,17 +20,15 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.modeguard.aod.R
 import com.modeguard.aod.core.GuardMode
 import com.modeguard.aod.core.ModeSnapshot
 import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.ScreenMonitorService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
@@ -38,8 +36,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoDismissRunnable = Runnable { dismissAod() }
-    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var modeCollectorJob: Job? = null
     private var progressAnimator: ObjectAnimator? = null
     private var isDismissing = false
 
@@ -69,6 +65,14 @@ class AodModeOverlayActivity : AppCompatActivity() {
         root.setOnClickListener { dismissAod() }
         hideSystemBars()
         refreshAndRestartTimer()
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                RingerModeController.modeState.collect { snapshot ->
+                    renderSnapshot(snapshot)
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,25 +88,15 @@ class AodModeOverlayActivity : AppCompatActivity() {
         super.onResume()
         isCurrentlyVisible = true
         renderSnapshot(RingerModeController.refreshSnapshot(this, source = "aod_resume"))
-        modeCollectorJob?.cancel()
-        modeCollectorJob = uiScope.launch {
-            RingerModeController.modeState.collect { snapshot ->
-                renderSnapshot(snapshot)
-            }
-        }
     }
 
     override fun onPause() {
         isCurrentlyVisible = false
-        modeCollectorJob?.cancel()
-        modeCollectorJob = null
         super.onPause()
     }
 
     override fun onDestroy() {
         isCurrentlyVisible = false
-        modeCollectorJob?.cancel()
-        uiScope.cancel()
         progressAnimator?.cancel()
         handler.removeCallbacks(autoDismissRunnable)
         super.onDestroy()
@@ -151,6 +145,8 @@ class AodModeOverlayActivity : AppCompatActivity() {
     private fun refreshAndRestartTimer() {
         renderSnapshot(RingerModeController.currentSnapshot)
 
+        val displayDurationMs = AppPrefs.getAodDurationSec(this).coerceIn(3, 60).toLong() * 1_000L
+
         // Classic off-center burn-in drift per launch.
         val density = resources.displayMetrics.density
         content.translationX = Random.nextInt(-22, 23) * density
@@ -161,12 +157,12 @@ class AodModeOverlayActivity : AppCompatActivity() {
         progressAnimator?.cancel()
         progressBar.progress = 100
         progressAnimator = ObjectAnimator.ofInt(progressBar, "progress", 100, 0).apply {
-            duration = DISPLAY_DURATION_MS
+            duration = displayDurationMs
             interpolator = LinearInterpolator()
             start()
         }
         handler.removeCallbacks(autoDismissRunnable)
-        handler.postDelayed(autoDismissRunnable, DISPLAY_DURATION_MS)
+        handler.postDelayed(autoDismissRunnable, displayDurationMs)
     }
 
     private fun renderSnapshot(snapshot: ModeSnapshot) {
@@ -211,8 +207,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val DISPLAY_DURATION_MS = 10_000L
-
         @Volatile
         var isCurrentlyVisible = false
     }

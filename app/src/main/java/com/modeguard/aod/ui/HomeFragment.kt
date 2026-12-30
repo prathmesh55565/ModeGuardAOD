@@ -14,6 +14,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.modeguard.aod.R
 import com.modeguard.aod.core.GuardMode
@@ -22,11 +25,6 @@ import com.modeguard.aod.core.PermissionHelper
 import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.ScreenMonitorService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class HomeFragment : Fragment(), RefreshableTab {
@@ -50,8 +48,6 @@ class HomeFragment : Fragment(), RefreshableTab {
 
     private var suppressSwitch = false
     private var recoveryAction: (() -> Unit)? = null
-    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var modeCollectorJob: Job? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
@@ -105,28 +101,14 @@ class HomeFragment : Fragment(), RefreshableTab {
         }
 
         renderSnapshot(RingerModeController.currentSnapshot)
-    }
 
-    override fun onStart() {
-        super.onStart()
-        modeCollectorJob?.cancel()
-        modeCollectorJob = uiScope.launch {
-            RingerModeController.modeState.collect { snapshot ->
-                renderSnapshot(snapshot)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RingerModeController.modeState.collect { snapshot ->
+                    renderSnapshot(snapshot)
+                }
             }
         }
-    }
-
-    override fun onStop() {
-        modeCollectorJob?.cancel()
-        modeCollectorJob = null
-        super.onStop()
-    }
-
-    override fun onDestroyView() {
-        modeCollectorJob?.cancel()
-        uiScope.cancel()
-        super.onDestroyView()
     }
 
     override fun refreshUi() {

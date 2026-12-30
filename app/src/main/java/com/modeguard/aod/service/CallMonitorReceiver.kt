@@ -24,9 +24,8 @@ import java.util.Calendar
 class CallMonitorReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-            VipAlertPlayer.ACTION_STOP_VIP_ALERT -> VipAlertPlayer.stop(context)
-            TelephonyManager.ACTION_PHONE_STATE_CHANGED -> handlePhoneState(context, intent)
+        if (intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED) {
+            handlePhoneState(context, intent)
         }
     }
 
@@ -42,6 +41,7 @@ class CallMonitorReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 val incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
 
+                val nowMs = System.currentTimeMillis()
                 val cal = Calendar.getInstance()
                 val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
                 val history = AppPrefs.getRecentCallsMap(appCtx)
@@ -60,16 +60,23 @@ class CallMonitorReceiver : BroadcastReceiver() {
                         repeatThreshold = RemoteConfigManager.getRepeatThreshold(appCtx),
                         quietHours = AppPrefs.getQuietHours(appCtx),
                         currentMinuteOfDay = minuteOfDay,
-                        nowMs = System.currentTimeMillis(),
+                        nowMs = nowMs,
                         vipContacts = AppPrefs.getVipContacts(appCtx),
                         recentCallsByE164 = history
                     )
                 )
 
-                AppPrefs.saveRecentCallsMap(appCtx, history)
+                AppPrefs.saveRecentCallsMap(appCtx, history, nowMs)
                 ObservabilityManager.breadcrumb(appCtx, "call_rule", "reason=${decision.reason} alert=${decision.shouldAlert}")
 
                 if (decision.shouldAlert && decision.callerLabel != null) {
+                    AppPrefs.recordBreakthrough(
+                        context = appCtx,
+                        label = decision.callerLabel,
+                        phoneE164 = decision.normalizedE164 ?: incomingNumber.orEmpty(),
+                        timestampMs = nowMs,
+                        reason = decision.reason.name
+                    )
                     VipAlertPlayer.startAlert(
                         context = appCtx,
                         callerLabel = decision.callerLabel,

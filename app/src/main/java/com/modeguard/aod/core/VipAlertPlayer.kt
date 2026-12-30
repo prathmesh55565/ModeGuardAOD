@@ -21,7 +21,7 @@ import android.provider.ContactsContract
 import androidx.core.app.NotificationCompat
 import com.modeguard.aod.R
 import com.modeguard.aod.data.AppPrefs
-import com.modeguard.aod.service.CallMonitorReceiver
+import com.modeguard.aod.service.VipAlertStopReceiver
 import com.modeguard.aod.ui.MainActivity
 
 object VipAlertPlayer {
@@ -216,7 +216,7 @@ object VipAlertPlayer {
         val stopPending = PendingIntent.getBroadcast(
             context,
             401,
-            Intent(context, CallMonitorReceiver::class.java).apply { action = ACTION_STOP_VIP_ALERT },
+            Intent(context, VipAlertStopReceiver::class.java).apply { action = ACTION_STOP_VIP_ALERT },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openPending = PendingIntent.getActivity(

@@ -54,8 +54,12 @@ export const claimTrial = onCall({ region: REGION }, async (request) => {
     if (!shouldGrantTrial(existingClaimMs)) {
       const existingPlan = (data.planStatus as PlanStatus) ?? 'expired';
       const existingTrialEndsMs = toMillisOrNull(data.trialEndsAt);
+      const existingPlanExpiryMs = toMillisOrNull(data.planExpiryAt);
       const effectiveStatus: PlanStatus =
-        existingPlan === 'trial' && existingTrialEndsMs !== null && existingTrialEndsMs <= nowMs
+        (existingPlan === 'trial' && existingTrialEndsMs !== null && existingTrialEndsMs <= nowMs) ||
+        ((existingPlan === 'active' || existingPlan === 'grace') &&
+          existingPlanExpiryMs !== null &&
+          existingPlanExpiryMs <= nowMs)
           ? 'expired'
           : existingPlan;
 

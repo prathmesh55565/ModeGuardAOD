@@ -16,6 +16,9 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.modeguard.aod.R
@@ -28,11 +31,7 @@ import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.ScreenMonitorService
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -61,8 +60,6 @@ class SetupFragment : Fragment(), RefreshableTab {
     private lateinit var planStatus: TextView
 
     private var suppressSwitch = false
-    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var modeCollectorJob: Job? = null
 
     private val notifLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
@@ -164,34 +161,20 @@ class SetupFragment : Fragment(), RefreshableTab {
         view.findViewById<View>(R.id.btn_privacy_footer).setOnClickListener {
             MaterialAlertDialogBuilder(host)
                 .setTitle("Privacy Policy")
-                .setMessage("ModeGuard AOD checks caller numbers on-device only to ring through for your priority contacts and never sells or shares call data.\n\nv2.1.0 by Anti Gravity Labs")
+                .setMessage("ModeGuard AOD checks caller numbers on-device only to ring through for your priority contacts and never sells or shares call data.\n\nv2.1.5 by Anti Gravity Labs")
                 .setPositiveButton("Close", null)
                 .show()
         }
 
         refreshUi()
-    }
 
-    override fun onStart() {
-        super.onStart()
-        modeCollectorJob?.cancel()
-        modeCollectorJob = uiScope.launch {
-            RingerModeController.modeState.collect { snapshot ->
-                renderSnapshot(snapshot)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RingerModeController.modeState.collect { snapshot ->
+                    renderSnapshot(snapshot)
+                }
             }
         }
-    }
-
-    override fun onStop() {
-        modeCollectorJob?.cancel()
-        modeCollectorJob = null
-        super.onStop()
-    }
-
-    override fun onDestroyView() {
-        modeCollectorJob?.cancel()
-        uiScope.cancel()
-        super.onDestroyView()
     }
 
     override fun refreshUi() {
@@ -326,7 +309,7 @@ class SetupFragment : Fragment(), RefreshableTab {
             .setTitle("Delete All Data?")
             .setMessage("This permanently removes your saved priority contacts, preferences, and account record.")
             .setPositiveButton("Delete") { _, _ ->
-                uiScope.launch {
+                viewLifecycleOwner.lifecycleScope.launch {
                     val res = withContext(Dispatchers.IO) {
                         EntitlementRepository.deleteUserData(host)
                     }

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.modeguard.aod.data.AppPrefs
@@ -77,6 +78,7 @@ object RingerModeController {
     const val SELF_ECHO_SUPPRESSION_MS = 900L
     const val FILTER_TO_RINGER_DELAY_MS = 160L
     const val SETTLE_VERIFY_DELAY_MS = 260L
+    const val POST_VERIFY_RECONCILE_MS = 950L
 
     private val singleThreadExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ModeGuard-RingerWriter").apply { isDaemon = true }
@@ -92,6 +94,9 @@ object RingerModeController {
 
     @Volatile
     private var lastTargetMode: GuardMode? = null
+
+    @Volatile
+    private var writeInFlight: Boolean = false
 
     @Volatile
     private var onSnapshotUpdated: ((Context, ModeSnapshot) -> Unit)? = null
@@ -118,10 +123,44 @@ object RingerModeController {
                 return
             }
             val appCtx = context.applicationContext
-            if (shouldIgnoreSystemCallback("os_broadcast", appCtx)) {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val actualRinger = am.ringerMode
+            val actualFilter = nm.currentInterruptionFilter
+            val snap = _modeState.value
+            val matchesCurrent = actualRinger == snap.actualRinger && actualFilter == snap.actualFilter
+            val nowElapsed = SystemClock.elapsedRealtime()
+
+            // Suppress echoes while a write is actively in-flight OR when the broadcast matches
+            // the snapshot we just verified inside the 900ms window. Never suppress a post-write
+            // OS revert that contradicts our verified snapshot (e.g. SILENT snapped back to VIBRATE).
+            if (shouldSuppressBroadcast(nowElapsed, lastAppliedAtElapsedMs, writeInFlight, matchesCurrent)) {
+                logModeSync(
+                    appCtx = appCtx,
+                    source = "os_broadcast",
+                    requested = lastTargetMode?.name ?: "NONE",
+                    actualRinger = actualRinger,
+                    actualFilter = actualFilter,
+                    error = "SELF_ECHO_SUPPRESSED"
+                )
                 return
             }
-            val snapshot = refreshSnapshot(appCtx, source = "os_broadcast")
+
+            val wasRecent = isWithinSelfEchoWindow(nowElapsed)
+            val sourceTag = if (wasRecent && !matchesCurrent) "os_revert" else "os_broadcast"
+            val snapshot = refreshSnapshot(appCtx, source = sourceTag)
+            if (wasRecent && !matchesCurrent) {
+                val msg = "REVERTED_AFTER_WRITE wanted=${lastTargetMode?.name ?: "NONE"} actual=${snapshot.mode} | ${describeState(appCtx)}"
+                AppPrefs.recordModeSwitchDiagnostic(appCtx, msg)
+                logModeSync(
+                    appCtx = appCtx,
+                    source = sourceTag,
+                    requested = lastTargetMode?.name ?: "NONE",
+                    actualRinger = actualRinger,
+                    actualFilter = actualFilter,
+                    error = "OS_REVERT_DETECTED"
+                )
+            }
             onSnapshotUpdated?.invoke(appCtx, snapshot)
         }
     }
@@ -331,6 +370,23 @@ object RingerModeController {
     }
 
     /**
+     * Pure contradiction-aware self-echo suppression check:
+     * - Always suppress intermediate echoes while a controller write is actively in flight (within 900ms).
+     * - After the write + settle verification completes, only suppress broadcasts that MATCH the
+     *   verified snapshot; allow contradicting broadcasts (e.g. OS reverting SILENT -> VIBRATE) through.
+     */
+    fun shouldSuppressBroadcast(
+        nowElapsedMs: Long,
+        lastAppliedElapsedMs: Long,
+        writeInFlight: Boolean,
+        matchesCurrentSnapshot: Boolean,
+        windowMs: Long = SELF_ECHO_SUPPRESSION_MS
+    ): Boolean {
+        if (!isWithinSelfEchoWindow(nowElapsedMs, lastAppliedElapsedMs, windowMs)) return false
+        return writeInFlight || matchesCurrentSnapshot
+    }
+
+    /**
      * Pure 900ms self-echo suppression check.
      */
     fun isWithinSelfEchoWindow(
@@ -407,158 +463,207 @@ object RingerModeController {
 
                 cacheNormalRingVolume(appCtx, am, initialRinger)
 
+                writeInFlight = true
                 // Stamp self-echo suppression immediately before the first OS write.
                 markControllerWrite(targetMode)
 
                 try {
-                    when (targetMode) {
-                        GuardMode.TOTAL_DND -> {
-                            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
-                        }
-
-                        GuardMode.SILENT -> {
-                            if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
-                                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                                delay(FILTER_TO_RINGER_DELAY_MS)
-                                if (epochCounter.get() != myEpoch) {
-                                    return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
-                                }
-                                if (!nm.isNotificationPolicyAccessGranted) {
-                                    return@withLock failWithoutRetry(
-                                        appCtx = appCtx,
-                                        nm = nm,
-                                        am = am,
-                                        targetMode = targetMode,
-                                        reason = ModeFailureReason.DND_ACCESS_DENIED,
-                                        detail = "DND access revoked after clearing filter",
-                                        source = source
-                                    )
-                                }
-                                markControllerWrite(targetMode)
+                    try {
+                        when (targetMode) {
+                            GuardMode.TOTAL_DND -> {
+                                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
                             }
-                            am.ringerMode = AudioManager.RINGER_MODE_SILENT
-                        }
 
-                        GuardMode.VIBRATE -> {
-                            if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
-                                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                                delay(FILTER_TO_RINGER_DELAY_MS)
-                                if (epochCounter.get() != myEpoch) {
-                                    return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                            GuardMode.SILENT -> {
+                                if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
+                                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+                                    delay(FILTER_TO_RINGER_DELAY_MS)
+                                    if (epochCounter.get() != myEpoch) {
+                                        return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                                    }
+                                    if (!nm.isNotificationPolicyAccessGranted) {
+                                        return@withLock failWithoutRetry(
+                                            appCtx = appCtx,
+                                            nm = nm,
+                                            am = am,
+                                            targetMode = targetMode,
+                                            reason = ModeFailureReason.DND_ACCESS_DENIED,
+                                            detail = "DND access revoked after clearing filter",
+                                            source = source
+                                        )
+                                    }
+                                    markControllerWrite(targetMode)
                                 }
-                                markControllerWrite(targetMode)
+                                am.ringerMode = AudioManager.RINGER_MODE_SILENT
                             }
-                            am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                        }
 
-                        GuardMode.RING -> {
-                            if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
-                                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                                delay(FILTER_TO_RINGER_DELAY_MS)
-                                if (epochCounter.get() != myEpoch) {
-                                    return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                            GuardMode.VIBRATE -> {
+                                if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
+                                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+                                    delay(FILTER_TO_RINGER_DELAY_MS)
+                                    if (epochCounter.get() != myEpoch) {
+                                        return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                                    }
+                                    markControllerWrite(targetMode)
                                 }
-                                markControllerWrite(targetMode)
+                                am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
                             }
-                            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                            restoreRingVolumeIfNeeded(appCtx, am)
+
+                            GuardMode.RING -> {
+                                if (shouldClearDndBeforeRinger(targetMode, initialFilter, initialRinger)) {
+                                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+                                    delay(FILTER_TO_RINGER_DELAY_MS)
+                                    if (epochCounter.get() != myEpoch) {
+                                        return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                                    }
+                                    markControllerWrite(targetMode)
+                                }
+                                am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                                restoreRingVolumeIfNeeded(appCtx, am)
+                            }
+                        }
+                    } catch (e: SecurityException) {
+                        ObservabilityManager.recordNonFatal(
+                            appCtx,
+                            "mode_switch_sec",
+                            e,
+                            "target=$targetMode source=$source"
+                        )
+                        return@withLock failWithoutRetry(
+                            appCtx = appCtx,
+                            nm = nm,
+                            am = am,
+                            targetMode = targetMode,
+                            reason = ModeFailureReason.SECURITY_EXCEPTION,
+                            detail = e.message ?: e.javaClass.simpleName,
+                            source = source
+                        )
+                    }
+
+                    // Single settle wait + single read-back verification (no retry loop).
+                    delay(SETTLE_VERIFY_DELAY_MS)
+                    if (epochCounter.get() != myEpoch) {
+                        return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
+                    }
+
+                    val actualFilter = nm.currentInterruptionFilter
+                    val actualRinger = am.ringerMode
+                    val isTotalTarget = targetMode == GuardMode.TOTAL_DND
+                    val reason = classifySwitchOutcome(targetMode, actualFilter, actualRinger, isTotalTarget)
+                    val verified = reason == ModeFailureReason.NONE
+
+                    if (verified) {
+                        AppPrefs.setSavedPreviousFilter(appCtx, AppPrefs.NO_SAVED_FILTER)
+                        AppPrefs.setTotalSilentDnd(appCtx, isTotalTarget)
+                        AppPrefs.recordModeSwitchDiagnostic(appCtx, "OK $targetMode | ${describeState(appCtx)}")
+                    } else if (isTotalTarget) {
+                        AppPrefs.setTotalSilentDnd(appCtx, false)
+                    }
+
+                    val appliedMode = deriveModeFromOsState(
+                        interruptionFilter = actualFilter,
+                        ringerMode = actualRinger,
+                        totalSilentFlag = if (verified) isTotalTarget else AppPrefs.isTotalSilentDnd(appCtx),
+                        savedPreviousFilter = AppPrefs.getSavedPreviousFilter(appCtx)
+                    )
+
+                    val errorText = if (verified) {
+                        null
+                    } else {
+                        when (reason) {
+                            ModeFailureReason.OEM_FORCED_VIBRATE ->
+                                "OEM forced VIBRATE instead of SILENT (policy/DND restriction)"
+                            ModeFailureReason.DND_FILTER_STUCK ->
+                                "System DND filter stayed ${filterName(actualFilter)}"
+                            else ->
+                                "OS reverted to ${ringerName(actualRinger)} / ${filterName(actualFilter)}"
                         }
                     }
-                } catch (e: SecurityException) {
-                    ObservabilityManager.recordNonFatal(
-                        appCtx,
-                        "mode_switch_sec",
-                        e,
-                        "target=$targetMode source=$source"
+
+                    if (!verified) {
+                        AppPrefs.recordModeSwitchDiagnostic(
+                            appCtx,
+                            "FAIL $reason wanted=$targetMode actual=$appliedMode | ${describeState(appCtx)}"
+                        )
+                        AppPrefs.recordTrigger(appCtx, "Mode failed ($reason): $targetMode -> $appliedMode")
+                    }
+
+                    val snapshot = ModeSnapshot(
+                        mode = appliedMode,
+                        isDnd = appliedMode == GuardMode.TOTAL_DND || isSystemDndFilterOn(actualFilter),
+                        updatedAtMs = System.currentTimeMillis(),
+                        source = source,
+                        lastError = errorText,
+                        actualRinger = actualRinger,
+                        actualFilter = actualFilter
                     )
-                    return@withLock failWithoutRetry(
+                    _modeState.value = snapshot
+                    onSnapshotUpdated?.invoke(appCtx, snapshot)
+
+                    logModeSync(
                         appCtx = appCtx,
-                        nm = nm,
-                        am = am,
-                        targetMode = targetMode,
-                        reason = ModeFailureReason.SECURITY_EXCEPTION,
-                        detail = e.message ?: e.javaClass.simpleName,
-                        source = source
+                        source = source,
+                        requested = targetMode.name,
+                        actualRinger = actualRinger,
+                        actualFilter = actualFilter,
+                        error = if (verified) "NONE" else "${reason.name}: $errorText"
                     )
-                }
 
-                // Single settle wait + single read-back verification (no retry loop).
-                delay(SETTLE_VERIFY_DELAY_MS)
-                if (epochCounter.get() != myEpoch) {
-                    return@withLock cancelledResult(am, nm, targetMode, source, appCtx)
-                }
-
-                val actualFilter = nm.currentInterruptionFilter
-                val actualRinger = am.ringerMode
-                val isTotalTarget = targetMode == GuardMode.TOTAL_DND
-                val reason = classifySwitchOutcome(targetMode, actualFilter, actualRinger, isTotalTarget)
-                val verified = reason == ModeFailureReason.NONE
-
-                if (verified) {
-                    AppPrefs.setSavedPreviousFilter(appCtx, AppPrefs.NO_SAVED_FILTER)
-                    AppPrefs.setTotalSilentDnd(appCtx, isTotalTarget)
-                    AppPrefs.recordModeSwitchDiagnostic(appCtx, "OK $targetMode | ${describeState(appCtx)}")
-                } else if (isTotalTarget) {
-                    AppPrefs.setTotalSilentDnd(appCtx, false)
-                }
-
-                val appliedMode = deriveModeFromOsState(
-                    interruptionFilter = actualFilter,
-                    ringerMode = actualRinger,
-                    totalSilentFlag = if (verified) isTotalTarget else AppPrefs.isTotalSilentDnd(appCtx),
-                    savedPreviousFilter = AppPrefs.getSavedPreviousFilter(appCtx)
-                )
-
-                val errorText = if (verified) {
-                    null
-                } else {
-                    when (reason) {
-                        ModeFailureReason.OEM_FORCED_VIBRATE ->
-                            "OEM forced VIBRATE instead of SILENT (policy/DND restriction)"
-                        ModeFailureReason.DND_FILTER_STUCK ->
-                            "System DND filter stayed ${filterName(actualFilter)}"
-                        else ->
-                            "OS reverted to ${ringerName(actualRinger)} / ${filterName(actualFilter)}"
+                    if (verified) {
+                        schedulePostVerifyReconcile(appCtx, myEpoch, targetMode, actualRinger, actualFilter)
                     }
-                }
 
-                if (!verified) {
-                    AppPrefs.recordModeSwitchDiagnostic(
-                        appCtx,
-                        "FAIL $reason wanted=$targetMode actual=$appliedMode | ${describeState(appCtx)}"
+                    ModeApplyResult(
+                        appliedMode = appliedMode,
+                        verified = verified,
+                        reason = reason,
+                        detail = errorText.orEmpty(),
+                        actualRinger = actualRinger,
+                        actualFilter = actualFilter
                     )
-                    AppPrefs.recordTrigger(appCtx, "Mode failed ($reason): $targetMode -> $appliedMode")
+                } finally {
+                    writeInFlight = false
                 }
+            }
+        }
+    }
 
-                val snapshot = ModeSnapshot(
-                    mode = appliedMode,
-                    isDnd = appliedMode == GuardMode.TOTAL_DND || isSystemDndFilterOn(actualFilter),
-                    updatedAtMs = System.currentTimeMillis(),
-                    source = source,
-                    lastError = errorText,
-                    actualRinger = actualRinger,
-                    actualFilter = actualFilter
+    /**
+     * Single read-only reconciliation check after the echo window to catch silent OEM reverts
+     * (e.g. Nothing OS reverting SILENT -> VIBRATE without firing a broadcast). Never retries writes.
+     */
+    private fun schedulePostVerifyReconcile(
+        appCtx: Context,
+        expectedEpoch: Long,
+        expectedTarget: GuardMode,
+        expectedRinger: Int,
+        expectedFilter: Int
+    ) {
+        controllerScope.launch {
+            delay(POST_VERIFY_RECONCILE_MS)
+            if (epochCounter.get() != expectedEpoch) return@launch
+            if (writeInFlight) return@launch
+
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val actualFilter = nm.currentInterruptionFilter
+            val actualRinger = am.ringerMode
+
+            if (actualRinger != expectedRinger || actualFilter != expectedFilter) {
+                val snapshot = refreshSnapshot(appCtx, source = "post_verify_drift")
+                AppPrefs.recordModeSwitchDiagnostic(
+                    appCtx,
+                    "DRIFT wanted=$expectedTarget actual=${snapshot.mode} | ${describeState(appCtx)}"
                 )
-                _modeState.value = snapshot
-                onSnapshotUpdated?.invoke(appCtx, snapshot)
-
                 logModeSync(
                     appCtx = appCtx,
-                    source = source,
-                    requested = targetMode.name,
+                    source = "post_verify_drift",
+                    requested = expectedTarget.name,
                     actualRinger = actualRinger,
                     actualFilter = actualFilter,
-                    error = if (verified) "NONE" else "${reason.name}: $errorText"
+                    error = "POST_VERIFY_DRIFT"
                 )
-
-                ModeApplyResult(
-                    appliedMode = appliedMode,
-                    verified = verified,
-                    reason = reason,
-                    detail = errorText.orEmpty(),
-                    actualRinger = actualRinger,
-                    actualFilter = actualFilter
-                )
+                onSnapshotUpdated?.invoke(appCtx, snapshot)
             }
         }
     }
@@ -578,6 +683,7 @@ object RingerModeController {
                 if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_NONE) return@withLock
 
                 AppPrefs.setSavedPreviousFilter(appCtx, NotificationManager.INTERRUPTION_FILTER_NONE)
+                writeInFlight = true
                 markControllerWrite(GuardMode.RING)
                 try {
                     nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
@@ -592,6 +698,8 @@ object RingerModeController {
                     )
                 } catch (e: SecurityException) {
                     ObservabilityManager.recordNonFatal(appCtx, "vip_lift_dnd", e)
+                } finally {
+                    writeInFlight = false
                 }
             }
         }
@@ -619,6 +727,7 @@ object RingerModeController {
                     return@withLock
                 }
 
+                writeInFlight = true
                 markControllerWrite(
                     if (stored == NotificationManager.INTERRUPTION_FILTER_NONE) GuardMode.TOTAL_DND
                     else _modeState.value.mode
@@ -638,6 +747,8 @@ object RingerModeController {
                     )
                 } catch (e: SecurityException) {
                     ObservabilityManager.recordNonFatal(appCtx, "vip_restore_dnd", e)
+                } finally {
+                    writeInFlight = false
                 }
             }
         }
@@ -665,13 +776,15 @@ object RingerModeController {
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val filter = nm.currentInterruptionFilter
         val ringer = am.ringerMode
+        val modeRinger = safeInt { Settings.Global.getInt(appCtx.contentResolver, "mode_ringer", -1) }
+        val zenMode = safeInt { Settings.Global.getInt(appCtx.contentResolver, "zen_mode", -1) }
         val ringVol = safeInt { am.getStreamVolume(AudioManager.STREAM_RING) }
         val ringMax = safeInt { am.getStreamMaxVolume(AudioManager.STREAM_RING) }
         val muted = safeBool { am.isStreamMute(AudioManager.STREAM_RING) }
         val volFixed = safeBool { am.isVolumeFixed }
         val dndOk = nm.isNotificationPolicyAccessGranted
         return "filter=${filterName(filter)}($filter) ringer=${ringerName(ringer)}($ringer) " +
-            "ring=$ringVol/$ringMax muted=$muted dnd=$dndOk fixed=$volFixed"
+            "mode_ringer=$modeRinger zen=$zenMode ring=$ringVol/$ringMax muted=$muted dnd=$dndOk fixed=$volFixed"
     }
 
     private fun ensureObserverOnly(appCtx: Context) {

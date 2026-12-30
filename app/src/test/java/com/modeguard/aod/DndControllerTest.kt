@@ -251,4 +251,45 @@ class DndControllerTest {
         assertFalse(RingerModeController.isWithinSelfEchoWindow(appliedAt + 1_200L, appliedAt))
         assertFalse(RingerModeController.isWithinSelfEchoWindow(appliedAt, 0L))
     }
+
+    @Test
+    fun `shouldSuppressBroadcast suppresses in-flight or matching echoes but allows post-write reverts`() {
+        val appliedAt = 10_000L
+        // During active write inside 900ms: suppress even contradicting intermediate broadcasts.
+        assertTrue(
+            RingerModeController.shouldSuppressBroadcast(
+                nowElapsedMs = appliedAt + 150L,
+                lastAppliedElapsedMs = appliedAt,
+                writeInFlight = true,
+                matchesCurrentSnapshot = false
+            )
+        )
+        // After write verified inside 900ms: suppress matching self-echo.
+        assertTrue(
+            RingerModeController.shouldSuppressBroadcast(
+                nowElapsedMs = appliedAt + 350L,
+                lastAppliedElapsedMs = appliedAt,
+                writeInFlight = false,
+                matchesCurrentSnapshot = true
+            )
+        )
+        // After write verified inside 900ms: DO NOT suppress contradicting OS revert (SILENT -> VIBRATE).
+        assertFalse(
+            RingerModeController.shouldSuppressBroadcast(
+                nowElapsedMs = appliedAt + 350L,
+                lastAppliedElapsedMs = appliedAt,
+                writeInFlight = false,
+                matchesCurrentSnapshot = false
+            )
+        )
+        // Outside 900ms window: never suppress.
+        assertFalse(
+            RingerModeController.shouldSuppressBroadcast(
+                nowElapsedMs = appliedAt + 950L,
+                lastAppliedElapsedMs = appliedAt,
+                writeInFlight = true,
+                matchesCurrentSnapshot = true
+            )
+        )
+    }
 }

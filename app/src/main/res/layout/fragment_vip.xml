@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/vip_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/ag_canvas"
     android:clipToPadding="false"
     android:fillViewport="true"
+    android:paddingBottom="116dp"
     android:scrollbars="none">
 
     <LinearLayout
@@ -15,7 +17,7 @@
         android:paddingStart="24dp"
         android:paddingTop="24dp"
         android:paddingEnd="24dp"
-        android:paddingBottom="124dp">
+        android:paddingBottom="16dp">
 
         <!-- Header -->
         <TextView
@@ -238,8 +240,12 @@
             android:background="@color/ag_hairline" />
 
         <LinearLayout
+            android:id="@+id/row_quiet_hours"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center_vertical"
             android:minHeight="68dp"
             android:orientation="horizontal"
@@ -250,20 +256,62 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:paddingEnd="12dp"
                 android:orientation="vertical">
 
                 <TextView
+                    android:id="@+id/vip_quiet_hours_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/people_quiet_hours"
+                    android:text="@string/people_quiet_hours_off"
                     android:textAppearance="@style/TextAppearance.AG.Label" />
 
                 <TextView
+                    android:id="@+id/vip_quiet_hours_desc"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:text="@string/people_quiet_hours_desc"
                     android:textAppearance="@style/TextAppearance.AG.Body" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btn_quiet_start"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="Start · 11:00 PM"
+                        android:textColor="@color/ag_ink_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btn_quiet_end"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="End · 7:00 AM"
+                        android:textColor="@color/ag_ink_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
             <com.google.android.material.materialswitch.MaterialSwitch
@@ -324,4 +372,4 @@
             android:textAppearance="@style/TextAppearance.AG.Body" />
 
     </LinearLayout>
-</ScrollView>
+</androidx.core.widget.NestedScrollView>

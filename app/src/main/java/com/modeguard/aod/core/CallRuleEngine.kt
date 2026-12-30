@@ -125,13 +125,14 @@ object CallRuleEngine {
 
     fun isWithinQuietHours(quietHours: QuietHours, minuteOfDay: Int): Boolean {
         if (!quietHours.enabled) return false
-        val start = quietHours.startMinutes
-        val end = quietHours.endMinutes
+        val start = quietHours.startMinutes.coerceIn(0, 1439)
+        val end = quietHours.endMinutes.coerceIn(0, 1439)
+        if (start == end) return false
         val cur = minuteOfDay.coerceIn(0, 1439)
-        return if (start <= end) {
+        return if (start < end) {
             cur in start until end
         } else {
-            // Overnight wrap (e.g., 22:00 -> 07:00)
+            // Overnight wrap (e.g., 23:00 -> 07:00 or 22:30 -> 06:30)
             cur >= start || cur < end
         }
     }

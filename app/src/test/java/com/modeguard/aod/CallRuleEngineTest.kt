@@ -123,6 +123,34 @@ class CallRuleEngineTest {
     }
 
     @Test
+    fun `quiet hours default to 23-00 through 07-00`() {
+        val qh = QuietHours(enabled = true)
+        assertEquals(23 * 60, qh.startMinutes)
+        assertEquals(7 * 60, qh.endMinutes)
+        assertTrue(CallRuleEngine.isWithinQuietHours(qh, 23 * 60))
+        assertTrue(CallRuleEngine.isWithinQuietHours(qh, 6 * 60 + 59))
+        assertFalse(CallRuleEngine.isWithinQuietHours(qh, 7 * 60))
+        assertFalse(CallRuleEngine.isWithinQuietHours(qh, 22 * 60 + 59))
+    }
+
+    @Test
+    fun `quiet hours handle custom overnight same-day and equal endpoints`() {
+        val customOvernight = QuietHours(enabled = true, startMinutes = 22 * 60 + 30, endMinutes = 6 * 60 + 30)
+        assertTrue(CallRuleEngine.isWithinQuietHours(customOvernight, 22 * 60 + 30))
+        assertTrue(CallRuleEngine.isWithinQuietHours(customOvernight, 2 * 60))
+        assertFalse(CallRuleEngine.isWithinQuietHours(customOvernight, 6 * 60 + 30))
+
+        val sameDay = QuietHours(enabled = true, startMinutes = 13 * 60, endMinutes = 17 * 60 + 30)
+        assertFalse(CallRuleEngine.isWithinQuietHours(sameDay, 12 * 60 + 59))
+        assertTrue(CallRuleEngine.isWithinQuietHours(sameDay, 13 * 60))
+        assertTrue(CallRuleEngine.isWithinQuietHours(sameDay, 15 * 60))
+        assertFalse(CallRuleEngine.isWithinQuietHours(sameDay, 17 * 60 + 30))
+
+        val zeroWidth = QuietHours(enabled = true, startMinutes = 12 * 60, endMinutes = 12 * 60)
+        assertFalse(CallRuleEngine.isWithinQuietHours(zeroWidth, 12 * 60))
+    }
+
+    @Test
     fun `voip calls explicitly flagged unsupported`() {
         val decision = CallRuleEngine.evaluate(baseInput(transport = CallTransport.VOIP_UNSUPPORTED))
         assertFalse(decision.shouldAlert)

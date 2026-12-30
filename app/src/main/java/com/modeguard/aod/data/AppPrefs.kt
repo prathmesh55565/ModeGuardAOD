@@ -378,7 +378,7 @@ object AppPrefs {
 
     fun getQuietHours(context: Context): QuietHours = QuietHours(
         enabled = prefs(context).getBoolean(KEY_QUIET_HOURS_ENABLED, false),
-        startMinutes = prefs(context).getInt(KEY_QUIET_START_MIN, 22 * 60),
+        startMinutes = prefs(context).getInt(KEY_QUIET_START_MIN, 23 * 60),
         endMinutes = prefs(context).getInt(KEY_QUIET_END_MIN, 7 * 60)
     )
 

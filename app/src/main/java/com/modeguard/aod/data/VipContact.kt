@@ -16,7 +16,7 @@ data class VipContact(
 
 data class QuietHours(
     val enabled: Boolean = false,
-    val startMinutes: Int = 22 * 60, // 22:00
+    val startMinutes: Int = 23 * 60, // 23:00
     val endMinutes: Int = 7 * 60     // 07:00
 )
 

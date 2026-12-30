@@ -37,8 +37,12 @@
     <string name="people_alarm_override_desc">Plays your original ringtone when phone is silent</string>
     <string name="people_repeat">Repeat Callers (2 calls in 3 min)</string>
     <string name="people_repeat_desc">Let urgent repeated calls ring through</string>
-    <string name="people_quiet_hours">Quiet Hours (11 PM – 7 AM)</string>
-    <string name="people_quiet_hours_desc">Pause non-VIP breakthroughs overnight</string>
+    <string name="people_quiet_hours">Quiet Hours</string>
+    <string name="people_quiet_hours_active">Quiet Hours · %1$s – %2$s</string>
+    <string name="people_quiet_hours_off">Quiet Hours · Off</string>
+    <string name="people_quiet_hours_desc">Pause non-VIP breakthroughs during these hours</string>
+    <string name="people_quiet_start_pill">Start · %1$s</string>
+    <string name="people_quiet_end_pill">End · %1$s</string>
     <string name="people_recent_header">Recent Breakthroughs</string>
     <string name="people_recent_empty">No recent calls logged yet</string>
     <string name="people_test_ring">Play 5s test ring</string>

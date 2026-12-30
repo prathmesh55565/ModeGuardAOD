@@ -13,6 +13,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -55,6 +57,17 @@ class HomeFragment : Fragment(), RefreshableTab {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val host = requireActivity() as MainActivity
+
+        val homeScroll = view.findViewById<View>(R.id.home_scroll)
+        val baseBottomPad = homeScroll.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(homeScroll) { v, insets ->
+            val navBottom = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            ).bottom
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, baseBottomPad + navBottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(homeScroll)
 
         recoveryPill = view.findViewById(R.id.home_recovery_pill)
         recoveryDot = view.findViewById(R.id.home_recovery_dot)

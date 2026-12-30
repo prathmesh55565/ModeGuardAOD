@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
 import android.text.InputType
+import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
@@ -16,18 +17,22 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.timepicker.MaterialTimePicker
+import com.google.android.material.timepicker.TimeFormat
 import com.modeguard.aod.R
 import com.modeguard.aod.core.PermissionHelper
 import com.modeguard.aod.core.VipAlertPlayer
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.data.PhoneUtils
-import com.modeguard.aod.data.QuietHours
 import com.modeguard.aod.data.VipContact
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
 import org.json.JSONObject
+import java.util.Calendar
 
 class VipFragment : Fragment(), RefreshableTab {
 
@@ -37,6 +42,9 @@ class VipFragment : Fragment(), RefreshableTab {
     private lateinit var switchBypassDnd: MaterialSwitch
     private lateinit var switchVipEnabled: MaterialSwitch
     private lateinit var switchRepeatCaller: MaterialSwitch
+    private lateinit var quietHoursTitle: TextView
+    private lateinit var btnQuietStart: TextView
+    private lateinit var btnQuietEnd: TextView
     private lateinit var switchQuietHours: MaterialSwitch
     private lateinit var recentContainer: LinearLayout
     private lateinit var recentEmpty: TextView
@@ -62,12 +70,26 @@ class VipFragment : Fragment(), RefreshableTab {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val host = requireActivity() as MainActivity
 
+        val vipScroll = view.findViewById<View>(R.id.vip_scroll)
+        val baseBottomPad = vipScroll.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(vipScroll) { v, insets ->
+            val navBottom = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            ).bottom
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, baseBottomPad + navBottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(vipScroll)
+
         avatarsDynamic = view.findViewById(R.id.vip_avatars_dynamic)
         emptyState = view.findViewById(R.id.vip_empty_state)
         allowDndDesc = view.findViewById(R.id.vip_allow_dnd_desc)
         switchBypassDnd = view.findViewById(R.id.switch_vip_bypass_dnd)
         switchVipEnabled = view.findViewById(R.id.switch_vip_enabled)
         switchRepeatCaller = view.findViewById(R.id.switch_repeat_caller)
+        quietHoursTitle = view.findViewById(R.id.vip_quiet_hours_title)
+        btnQuietStart = view.findViewById(R.id.btn_quiet_start)
+        btnQuietEnd = view.findViewById(R.id.btn_quiet_end)
         switchQuietHours = view.findViewById(R.id.switch_quiet_hours)
         recentContainer = view.findViewById(R.id.recent_breakthroughs_container)
         recentEmpty = view.findViewById(R.id.recent_breakthroughs_empty)
@@ -105,12 +127,20 @@ class VipFragment : Fragment(), RefreshableTab {
             if (checked && !PermissionHelper.hasPhone(host)) requestPhonePerms()
         }
 
+        view.findViewById<View>(R.id.row_quiet_hours).setOnClickListener {
+            openQuietTimePicker(host, pickStart = true, chainToEnd = true)
+        }
+        btnQuietStart.setOnClickListener {
+            openQuietTimePicker(host, pickStart = true, chainToEnd = false)
+        }
+        btnQuietEnd.setOnClickListener {
+            openQuietTimePicker(host, pickStart = false, chainToEnd = false)
+        }
+
         switchQuietHours.setOnCheckedChangeListener { _, checked ->
             if (suppress) return@setOnCheckedChangeListener
-            AppPrefs.setQuietHours(
-                host,
-                QuietHours(enabled = checked, startMinutes = 23 * 60, endMinutes = 7 * 60)
-            )
+            val current = AppPrefs.getQuietHours(host)
+            AppPrefs.setQuietHours(host, current.copy(enabled = checked))
             refreshUi()
         }
 
@@ -127,12 +157,26 @@ class VipFragment : Fragment(), RefreshableTab {
         val host = activity as? MainActivity ?: return
 
         val bypass = AppPrefs.isVipBypassTotalSilent(ctx)
+        val quietHours = AppPrefs.getQuietHours(ctx)
         suppress = true
         switchBypassDnd.isChecked = bypass
         switchVipEnabled.isChecked = AppPrefs.isVipEnabled(ctx)
         switchRepeatCaller.isChecked = AppPrefs.isRepeatCallerEnabled(ctx)
-        switchQuietHours.isChecked = AppPrefs.getQuietHours(ctx).enabled
+        switchQuietHours.isChecked = quietHours.enabled
         suppress = false
+
+        val startLabel = formatMinutesOfDay(ctx, quietHours.startMinutes)
+        val endLabel = formatMinutesOfDay(ctx, quietHours.endMinutes)
+        quietHoursTitle.text = if (quietHours.enabled) {
+            getString(R.string.people_quiet_hours_active, startLabel, endLabel)
+        } else {
+            getString(R.string.people_quiet_hours_off)
+        }
+        btnQuietStart.text = getString(R.string.people_quiet_start_pill, startLabel)
+        btnQuietEnd.text = getString(R.string.people_quiet_end_pill, endLabel)
+        val pillAlpha = if (quietHours.enabled) 1.0f else 0.72f
+        btnQuietStart.alpha = pillAlpha
+        btnQuietEnd.alpha = pillAlpha
 
         allowDndDesc.text = getString(
             if (bypass) R.string.people_allow_dnd_on else R.string.people_allow_dnd_off
@@ -159,6 +203,50 @@ class VipFragment : Fragment(), RefreshableTab {
         }
 
         renderRecentBreakthroughs(ctx)
+    }
+
+    private fun openQuietTimePicker(host: MainActivity, pickStart: Boolean, chainToEnd: Boolean) {
+        val tag = if (pickStart) "quiet_start_picker" else "quiet_end_picker"
+        if (parentFragmentManager.findFragmentByTag(tag) != null) return
+
+        val current = AppPrefs.getQuietHours(host)
+        val initialMinutes = if (pickStart) current.startMinutes else current.endMinutes
+        val timeFormat = if (DateFormat.is24HourFormat(host)) TimeFormat.CLOCK_24H else TimeFormat.CLOCK_12H
+
+        val picker = MaterialTimePicker.Builder()
+            .setTimeFormat(timeFormat)
+            .setHour((initialMinutes / 60).coerceIn(0, 23))
+            .setMinute((initialMinutes % 60).coerceIn(0, 59))
+            .setTitleText(if (pickStart) "Quiet Hours Start" else "Quiet Hours End")
+            .build()
+
+        picker.addOnPositiveButtonClickListener {
+            val pickedMinutes = picker.hour * 60 + picker.minute
+            val latest = AppPrefs.getQuietHours(host)
+            val updated = if (pickStart) {
+                latest.copy(startMinutes = pickedMinutes)
+            } else {
+                latest.copy(endMinutes = pickedMinutes)
+            }
+            AppPrefs.setQuietHours(host, updated)
+            refreshUi()
+            if (pickStart && chainToEnd) {
+                openQuietTimePicker(host, pickStart = false, chainToEnd = false)
+            }
+        }
+
+        picker.show(parentFragmentManager, tag)
+    }
+
+    private fun formatMinutesOfDay(ctx: android.content.Context, minutesOfDay: Int): String {
+        val clamped = minutesOfDay.coerceIn(0, 1439)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, clamped / 60)
+            set(Calendar.MINUTE, clamped % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return DateFormat.getTimeFormat(ctx).format(cal.time)
     }
 
     private fun renderRecentBreakthroughs(ctx: android.content.Context) {

@@ -51,20 +51,39 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
 
     private fun applyModeWithVerify(appCtx: Context, mode: GuardMode) {
         val pendingResult = goAsync()
-        val ok = DndController.setMode(appCtx, mode)
-        if (!ok) {
+        var finished = false
+        fun finishOnce() {
+            if (!finished) {
+                finished = true
+                try { pendingResult.finish() } catch (_: Exception) {}
+            }
+        }
+
+        // Paint quick feedback only for valid permitted transitions, then always reconcile with true OS state.
+        val started = DndController.setModeVerified(appCtx, mode) { actualMode, matched ->
+            refreshAll(appCtx)
+            if (!matched) {
+                Toast.makeText(
+                    appCtx,
+                    "Couldn't switch mode — stays on ${actualMode.name.replace('_', ' ')}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            finishOnce()
+        }
+
+        if (!started) {
+            refreshAll(appCtx)
             openMainActivity(appCtx, "Allow Do Not Disturb access in Setup")
-            pendingResult.finish()
+            finishOnce()
             return
         }
 
+        // Safety cap so goAsync() always releases cleanly even if a rapid tap superseded this token.
         mainHandler.postDelayed({
-            try {
-                refreshAll(appCtx)
-            } finally {
-                try { pendingResult.finish() } catch (_: Exception) {}
-            }
-        }, 650L)
+            refreshAll(appCtx)
+            finishOnce()
+        }, 1_100L)
     }
 
     private fun openMainActivity(context: Context, message: String) {

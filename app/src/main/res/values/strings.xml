@@ -58,6 +58,9 @@
     <string name="perm_notifications">Notifications</string>
     <string name="perm_phone">Phone &amp; Call Log</string>
     <string name="perm_battery">Unrestricted Battery</string>
+    <string name="setup_pocket_title">Pocket Mode</string>
+    <string name="setup_pocket_desc">Skip lock cue when covered</string>
+    <string name="setup_status_label">System Status</string>
     <string name="setup_restore">Restore Purchase</string>
     <string name="setup_data">Export / Delete Data</string>
     <string name="setup_footer">Privacy Policy  •  v2.1.0 by Anti Gravity Labs</string>

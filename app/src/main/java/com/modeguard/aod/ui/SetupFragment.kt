@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.modeguard.aod.R
 import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.EntitlementRepository
@@ -23,6 +25,7 @@ import com.modeguard.aod.core.GuardMode
 import com.modeguard.aod.core.OEMProfileResolver
 import com.modeguard.aod.core.PermissionHelper
 import com.modeguard.aod.data.AppPrefs
+import com.modeguard.aod.service.ScreenMonitorService
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +43,10 @@ class SetupFragment : Fragment(), RefreshableTab {
     private lateinit var previewWidgetDot: ImageView
     private lateinit var previewWidgetMode: TextView
     private lateinit var previewWidgetVip: TextView
+    private lateinit var previewIconRing: ImageView
+    private lateinit var previewIconVibrate: ImageView
+    private lateinit var previewIconSilent: ImageView
+    private lateinit var previewIconDnd: ImageView
 
     private lateinit var iconOverlay: ImageView
     private lateinit var iconDnd: ImageView
@@ -47,7 +54,11 @@ class SetupFragment : Fragment(), RefreshableTab {
     private lateinit var iconPhone: ImageView
     private lateinit var iconBattery: ImageView
 
+    private lateinit var switchPocketMode: MaterialSwitch
+    private lateinit var diagnosticsText: TextView
     private lateinit var planStatus: TextView
+
+    private var suppressSwitch = false
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val notifLauncher =
@@ -70,6 +81,10 @@ class SetupFragment : Fragment(), RefreshableTab {
         previewWidgetDot = view.findViewById(R.id.preview_widget_dot)
         previewWidgetMode = view.findViewById(R.id.preview_widget_mode)
         previewWidgetVip = view.findViewById(R.id.preview_widget_vip)
+        previewIconRing = view.findViewById(R.id.preview_widget_icon_ring)
+        previewIconVibrate = view.findViewById(R.id.preview_widget_icon_vibrate)
+        previewIconSilent = view.findViewById(R.id.preview_widget_icon_silent)
+        previewIconDnd = view.findViewById(R.id.preview_widget_icon_dnd)
 
         iconOverlay = view.findViewById(R.id.icon_perm_overlay)
         iconDnd = view.findViewById(R.id.icon_perm_dnd)
@@ -77,6 +92,8 @@ class SetupFragment : Fragment(), RefreshableTab {
         iconPhone = view.findViewById(R.id.icon_perm_phone)
         iconBattery = view.findViewById(R.id.icon_perm_battery)
 
+        switchPocketMode = view.findViewById(R.id.switch_pocket_mode)
+        diagnosticsText = view.findViewById(R.id.setup_diagnostics_text)
         planStatus = view.findViewById(R.id.setup_plan_status)
 
         themeSystem.setOnClickListener { host.applyThemeSelection("system") }
@@ -84,6 +101,12 @@ class SetupFragment : Fragment(), RefreshableTab {
         themeLight.setOnClickListener { host.applyThemeSelection("light") }
 
         view.findViewById<View>(R.id.btn_pin_widget).setOnClickListener { pinWidget(host) }
+
+        switchPocketMode.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
+            AppPrefs.setPocketModeEnabled(host, checked)
+            host.toast(if (checked) "Pocket Mode on" else "Pocket Mode off")
+        }
 
         view.findViewById<View>(R.id.row_perm_overlay).setOnClickListener {
             if (!PermissionHelper.hasOverlay(host)) {
@@ -160,7 +183,7 @@ class SetupFragment : Fragment(), RefreshableTab {
         styleThemeTab(themeDark, selectedTheme == "dark")
         styleThemeTab(themeLight, selectedTheme == "light")
 
-        // Live matte 4x2 widget preview synced with AppPrefs/DndController
+        // Live matte 4x2 widget preview synced with true OS mode (header + all 4 icons)
         val mode = DndController.getCurrentMode(ctx)
         val (modeText, colorRes) = when (mode) {
             GuardMode.RING -> "RING" to R.color.mode_ring
@@ -172,6 +195,11 @@ class SetupFragment : Fragment(), RefreshableTab {
         previewWidgetDot.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, colorRes))
         previewWidgetVip.text = if (AppPrefs.isVipEnabled(ctx)) "VIP ON" else "VIP OFF"
 
+        stylePreviewIcon(previewIconRing, mode == GuardMode.RING, R.color.mode_ring)
+        stylePreviewIcon(previewIconVibrate, mode == GuardMode.VIBRATE, R.color.mode_vibrate)
+        stylePreviewIcon(previewIconSilent, mode == GuardMode.SILENT, R.color.mode_silent)
+        stylePreviewIcon(previewIconDnd, mode == GuardMode.TOTAL_DND, R.color.mode_dnd)
+
         val status = PermissionHelper.checkAll(ctx)
         setRowIcon(iconOverlay, status.overlay)
         setRowIcon(iconDnd, status.dnd)
@@ -179,7 +207,32 @@ class SetupFragment : Fragment(), RefreshableTab {
         setRowIcon(iconPhone, status.phone)
         setRowIcon(iconBattery, status.unrestrictedBattery)
 
+        suppressSwitch = true
+        switchPocketMode.isChecked = AppPrefs.isPocketModeEnabled(ctx)
+        suppressSwitch = false
+
+        val oemProfile = OEMProfileResolver.current()
+        val cueState = if (ScreenMonitorService.isRunning) "Active" else "Stopped"
+        val lastMs = AppPrefs.getLastTriggerTimeMs(ctx)
+        val lastTime = if (lastMs > 0L) {
+            " · ${DateUtils.getRelativeTimeSpanString(lastMs)}"
+        } else {
+            ""
+        }
+        diagnosticsText.text = buildString {
+            appendLine("Device: ${oemProfile.displayName} (Android ${Build.VERSION.RELEASE})")
+            appendLine("Lock cue: $cueState · ${AppPrefs.getLastTriggerResult(ctx)}$lastTime")
+            append("Tip: ${oemProfile.batteryGuide}")
+        }
+
         planStatus.text = host.planStatusLabel()
+    }
+
+    private fun stylePreviewIcon(icon: ImageView, active: Boolean, activeColorRes: Int) {
+        val ctx = requireContext()
+        icon.setBackgroundResource(if (active) R.drawable.bg_widget_btn_active else R.drawable.bg_widget_btn)
+        val tintRes = if (active) activeColorRes else R.color.ag_ink_secondary
+        icon.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, tintRes))
     }
 
     private fun styleThemeTab(tab: TextView, active: Boolean) {

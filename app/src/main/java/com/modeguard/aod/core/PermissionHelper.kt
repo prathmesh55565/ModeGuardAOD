@@ -27,15 +27,13 @@ data class PermissionStatus(
 
 object PermissionHelper {
 
-    fun checkAll(context: Context): PermissionStatus {
-        return PermissionStatus(
-            overlay = hasOverlay(context),
-            dnd = hasDnd(context),
-            notifications = hasNotifications(context),
-            phone = hasPhone(context),
-            unrestrictedBattery = hasUnrestrictedBattery(context)
-        )
-    }
+    fun checkAll(context: Context): PermissionStatus = PermissionStatus(
+        overlay = hasOverlay(context),
+        dnd = hasDnd(context),
+        notifications = hasNotifications(context),
+        phone = hasPhone(context),
+        unrestrictedBattery = hasUnrestrictedBattery(context)
+    )
 
     fun hasOverlay(context: Context): Boolean = Settings.canDrawOverlays(context)
 
@@ -44,25 +42,19 @@ object PermissionHelper {
         return nm.isNotificationPolicyAccessGranted
     }
 
-    fun hasNotifications(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    fun hasNotifications(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
+                context, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-    }
+        } else true
 
     fun hasPhone(context: Context): Boolean {
         val p = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_PHONE_STATE
+            context, Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
         val c = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_CALL_LOG
+            context, Manifest.permission.READ_CALL_LOG
         ) == PackageManager.PERMISSION_GRANTED
         return p && c
     }
@@ -78,32 +70,13 @@ object PermissionHelper {
     fun dndSettingsIntent(): Intent =
         Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
 
-    fun batterySettingsIntent(context: Context): Intent {
-        return Intent(
-            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-            Uri.parse("package:${context.packageName}")
-        )
-    }
+    fun batterySettingsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
 
     fun fallbackBatteryListIntent(): Intent =
         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 
-    fun appDetailsIntent(context: Context): Intent =
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+    fun appDetailsIntent(context: Context): Intent = OEMProfileResolver.resolveBestIntent(context)
 
-    fun oemBatteryTip(): String {
-        val brand = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase()
-        return when {
-            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") ->
-                "MIUI / HyperOS: Enable Autostart, set Battery Saver to 'No restrictions', and lock ModeGuard AOD in Recents."
-            brand.contains("realme") || brand.contains("oppo") || brand.contains("oneplus") ->
-                "ColorOS / Realme UI / OxygenOS: Turn on Allow background activity & Auto-launch inside App Info → Battery usage."
-            brand.contains("vivo") || brand.contains("iqoo") ->
-                "FuntouchOS / OriginOS: Set Battery to 'Unrestricted' and enable High background power consumption + Autostart."
-            brand.contains("samsung") ->
-                "One UI: App Info → Battery → Unrestricted, and remove ModeGuard AOD from Sleeping / Deep sleeping apps."
-            else ->
-                "Open App Info → Battery and select 'Unrestricted' so Android never kills the screen-off monitor."
-        }
-    }
+    fun oemBatteryTip(): String = OEMProfileResolver.current().batteryGuide
 }

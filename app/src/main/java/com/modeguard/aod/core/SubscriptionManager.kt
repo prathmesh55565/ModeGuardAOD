@@ -13,6 +13,11 @@ import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import com.modeguard.aod.data.AppPrefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class SubscriptionManager(
     private val context: Context,
@@ -21,9 +26,15 @@ class SubscriptionManager(
 
     private var billingClient: BillingClient? = null
     private var yearlyProductDetails: ProductDetails? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        AppPrefs.ensureTrialInitialized(context)
+        if (AppPrefs.getEntitlementSnapshot(context) == null) {
+            scope.launch {
+                EntitlementRepository.claimTrial(context)
+                onStatusChanged()
+            }
+        }
     }
 
     fun isSubscribed(): Boolean = AppPrefs.isSubscribed(context)
@@ -32,6 +43,11 @@ class SubscriptionManager(
     fun hasAccess(): Boolean = AppPrefs.hasAccess(context)
 
     fun connectBilling() {
+        if (RemoteConfigManager.isBillingKillSwitchEnabled(context)) {
+            ObservabilityManager.breadcrumb(context, "billing", "Kill switch enabled; skipping billing connect")
+            return
+        }
+
         val client = BillingClient.newBuilder(context)
             .setListener(this)
             .enablePendingPurchases()
@@ -43,10 +59,16 @@ class SubscriptionManager(
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                     queryActivePurchases()
                     queryYearlyProduct()
+                } else {
+                    ObservabilityManager.breadcrumb(
+                        context, "billing", "Setup failed: ${result.responseCode} ${result.debugMessage}"
+                    )
                 }
             }
 
-            override fun onBillingServiceDisconnected() = Unit
+            override fun onBillingServiceDisconnected() {
+                ObservabilityManager.breadcrumb(context, "billing", "Service disconnected")
+            }
         })
     }
 
@@ -56,16 +78,19 @@ class SubscriptionManager(
             .build()
 
         billingClient?.queryPurchasesAsync(params) { result, purchases ->
-            if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                val active = purchases.any {
-                    it.purchaseState == Purchase.PurchaseState.PURCHASED &&
-                        it.products.contains(PRODUCT_ID_YEARLY)
-                }
-                AppPrefs.setSubscribed(context, active)
-                purchases.filter {
-                    it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isAcknowledged
-                }.forEach { acknowledgePurchase(it) }
+            if (result.responseCode != BillingClient.BillingResponseCode.OK) return@queryPurchasesAsync
+            val matching = purchases.filter {
+                it.purchaseState == Purchase.PurchaseState.PURCHASED &&
+                    it.products.contains(PRODUCT_ID_YEARLY)
+            }
+            if (matching.isEmpty()) {
+                AppPrefs.setSubscribed(context, false)
                 onStatusChanged()
+                return@queryPurchasesAsync
+            }
+
+            matching.forEach { purchase ->
+                verifyWithServerOrAcknowledge(purchase)
             }
         }
     }
@@ -90,6 +115,7 @@ class SubscriptionManager(
     }
 
     fun launchSubscribeFlow(activity: Activity): Boolean {
+        if (RemoteConfigManager.isBillingKillSwitchEnabled(context)) return false
         val client = billingClient ?: return false
         val details = yearlyProductDetails ?: return false
         val offerToken = details.subscriptionOfferDetails?.firstOrNull()?.offerToken ?: return false
@@ -109,15 +135,38 @@ class SubscriptionManager(
 
     override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
         if (result.responseCode == BillingClient.BillingResponseCode.OK && purchases != null) {
-            for (purchase in purchases) {
-                if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED &&
-                    purchase.products.contains(PRODUCT_ID_YEARLY)
-                ) {
-                    AppPrefs.setSubscribed(context, true)
-                    if (!purchase.isAcknowledged) acknowledgePurchase(purchase)
-                    onStatusChanged()
-                }
+            purchases.filter {
+                it.purchaseState == Purchase.PurchaseState.PURCHASED &&
+                    it.products.contains(PRODUCT_ID_YEARLY)
+            }.forEach { purchase ->
+                verifyWithServerOrAcknowledge(purchase)
             }
+        } else if (result.responseCode != BillingClient.BillingResponseCode.USER_CANCELED) {
+            ObservabilityManager.breadcrumb(
+                context, "billing", "onPurchasesUpdated: ${result.responseCode} ${result.debugMessage}"
+            )
+        }
+    }
+
+    private fun verifyWithServerOrAcknowledge(purchase: Purchase) {
+        scope.launch {
+            val verifyResult = EntitlementRepository.verifyPlaySubscription(
+                context = context,
+                purchaseToken = purchase.purchaseToken,
+                productId = PRODUCT_ID_YEARLY
+            )
+            if (verifyResult.isSuccess) {
+                val snap = verifyResult.getOrNull()
+                AppPrefs.setSubscribed(
+                    context,
+                    snap != null && EntitlementRepository.evaluateLocal(context).hasAccess
+                )
+            } else {
+                // Only fall back to local acknowledgement when server endpoint is unreachable/unconfigured.
+                ObservabilityManager.breadcrumb(context, "billing", "Server verify deferred; keeping local ack safe")
+                if (!purchase.isAcknowledged) acknowledgePurchase(purchase)
+            }
+            onStatusChanged()
         }
     }
 
@@ -129,6 +178,7 @@ class SubscriptionManager(
     }
 
     fun destroy() {
+        scope.cancel()
         billingClient?.endConnection()
         billingClient = null
     }

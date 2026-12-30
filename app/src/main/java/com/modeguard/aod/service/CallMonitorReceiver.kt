@@ -4,11 +4,23 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.telephony.TelephonyManager
+import com.modeguard.aod.core.CallRuleEngine
+import com.modeguard.aod.core.CallRuleInput
+import com.modeguard.aod.core.CallTransport
 import com.modeguard.aod.core.DndController
-import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.core.ObservabilityManager
+import com.modeguard.aod.core.RemoteConfigManager
 import com.modeguard.aod.core.VipAlertPlayer
 import com.modeguard.aod.data.AppPrefs
+import com.modeguard.aod.data.PhoneUtils
+import java.util.Calendar
 
+/**
+ * Handles system PSTN/cellular call state broadcasts via CallRuleEngine.
+ *
+ * Explicit domain boundary: VoIP apps (WhatsApp, Telegram, Signal, etc.) do NOT emit
+ * standard PHONE_STATE ringing intents with caller numbers and are unsupported here.
+ */
 class CallMonitorReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -26,37 +38,42 @@ class CallMonitorReceiver : BroadcastReceiver() {
             TelephonyManager.EXTRA_STATE_OFFHOOK -> VipAlertPlayer.stop(context)
 
             TelephonyManager.EXTRA_STATE_RINGING -> {
-                if (!AppPrefs.hasAccess(context)) return
-                if (!AppPrefs.isVipEnabled(context) && !AppPrefs.isRepeatCallerEnabled(context)) return
-
-                val currentMode = DndController.getCurrentMode(context)
-                if (currentMode == GuardMode.TOTAL_DND && !AppPrefs.isVipBypassTotalSilent(context)) {
-                    return
-                }
-                if (!DndController.isQuietOrDnd(context)) return
-
+                val appCtx = context.applicationContext
                 @Suppress("DEPRECATION")
                 val incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
-                if (incomingNumber.isNullOrBlank()) return
 
-                val matchedVip = if (AppPrefs.isVipEnabled(context)) {
-                    AppPrefs.findMatchingVip(context, incomingNumber)
-                } else {
-                    null
-                }
-                val isRepeat = if (AppPrefs.isRepeatCallerEnabled(context)) {
-                    AppPrefs.checkAndRecordRepeatCaller(context, incomingNumber)
-                } else {
-                    false
-                }
+                val cal = Calendar.getInstance()
+                val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                val history = AppPrefs.getRecentCallsMap(appCtx)
 
-                if (matchedVip != null) {
-                    VipAlertPlayer.startAlert(context, matchedVip.name, incomingNumber = incomingNumber)
-                } else if (isRepeat) {
+                val decision = CallRuleEngine.evaluate(
+                    CallRuleInput(
+                        incomingNumberRaw = incomingNumber,
+                        defaultRegion = PhoneUtils.detectDefaultRegion(appCtx),
+                        transport = CallTransport.PSTN_CELLULAR,
+                        currentMode = DndController.getCurrentMode(appCtx),
+                        hasAccess = AppPrefs.hasAccess(appCtx),
+                        vipEnabled = AppPrefs.isVipEnabled(appCtx),
+                        allowVipInTotalDnd = AppPrefs.isVipBypassTotalSilent(appCtx),
+                        repeatCallerEnabled = AppPrefs.isRepeatCallerEnabled(appCtx),
+                        repeatWindowMs = RemoteConfigManager.getRepeatWindowMs(appCtx),
+                        repeatThreshold = RemoteConfigManager.getRepeatThreshold(appCtx),
+                        quietHours = AppPrefs.getQuietHours(appCtx),
+                        currentMinuteOfDay = minuteOfDay,
+                        nowMs = System.currentTimeMillis(),
+                        vipContacts = AppPrefs.getVipContacts(appCtx),
+                        recentCallsByE164 = history
+                    )
+                )
+
+                AppPrefs.saveRecentCallsMap(appCtx, history)
+                ObservabilityManager.breadcrumb(appCtx, "call_rule", "reason=${decision.reason} alert=${decision.shouldAlert}")
+
+                if (decision.shouldAlert && decision.callerLabel != null) {
                     VipAlertPlayer.startAlert(
-                        context,
-                        "Repeat Caller ($incomingNumber)",
-                        incomingNumber = incomingNumber
+                        context = appCtx,
+                        callerLabel = decision.callerLabel,
+                        incomingNumber = decision.normalizedE164 ?: incomingNumber
                     )
                 }
             }

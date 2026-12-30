@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- Exclude all auth, encrypted entitlement, trial, and device-specific sync state from cloud backups -->
+    <cloud-backup>
+        <exclude domain="sharedpref" path="modeguard_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="modeguard_secure_prefs_fallback.xml" />
+        <exclude domain="sharedpref" path="modeguard_prefs.xml" />
+        <exclude domain="sharedpref" path="modeguard_billing_prefs.xml" />
+    </cloud-backup>
+    <!-- Exclude trial/auth/device IDs from device-to-device transfer so each device registers cleanly -->
+    <device-transfer>
+        <exclude domain="sharedpref" path="modeguard_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="modeguard_secure_prefs_fallback.xml" />
+        <exclude domain="sharedpref" path="modeguard_billing_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

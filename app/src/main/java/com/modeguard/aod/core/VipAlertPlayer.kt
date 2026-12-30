@@ -72,8 +72,10 @@ object VipAlertPlayer {
                     (maxAlarm * 0.75).toInt().coerceAtLeast(1),
                     0
                 )
+                ObservabilityManager.breadcrumb(appCtx, "vip_audio", "Alarm volume was 0 -> temporarily raised")
             }
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            ObservabilityManager.recordNonFatal(appCtx, "vip_audio_vol", e)
         }
 
         val ringtoneUri = resolveOriginalRingtoneUri(appCtx, incomingNumber)

@@ -22,15 +22,20 @@ import androidx.core.content.ContextCompat
 import com.modeguard.aod.R
 import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.GuardMode
-import com.modeguard.aod.core.ProximityGuard
+import com.modeguard.aod.core.OEMProfileResolver
+import com.modeguard.aod.core.ObservabilityManager
+import com.modeguard.aod.core.PocketGuard
+import com.modeguard.aod.core.RemoteConfigManager
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.ui.AodModeOverlayActivity
 import com.modeguard.aod.ui.MainActivity
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ScreenMonitorService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val launchInFlight = AtomicBoolean(false)
     private var lastTriggerElapsedMs = 0L
     private var pendingLaunchRunnable: Runnable? = null
 
@@ -42,7 +47,7 @@ class ScreenMonitorService : Service() {
                 Intent.ACTION_SCREEN_ON -> {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastAodLaunchElapsedMs > SELF_WAKE_WINDOW_MS) {
-                        ignoreNextScreenOff = false
+                        ignoreNextScreenOff.set(false)
                         lastTriggerElapsedMs = 0L
                     }
                     updateNotification()
@@ -51,7 +56,7 @@ class ScreenMonitorService : Service() {
                 }
 
                 Intent.ACTION_USER_PRESENT -> {
-                    ignoreNextScreenOff = false
+                    ignoreNextScreenOff.set(false)
                     lastTriggerElapsedMs = 0L
                     updateNotification()
                     ModeGuardWidgetProvider.refreshAll(context)
@@ -76,29 +81,30 @@ class ScreenMonitorService : Service() {
             return
         }
         if (!AppPrefs.hasAccess(appCtx)) {
-            AppPrefs.recordTrigger(appCtx, "Skipped: trial expired")
+            AppPrefs.recordTrigger(appCtx, "Skipped: trial/plan expired")
             return
         }
         if (AodModeOverlayActivity.isCurrentlyVisible) {
-            ignoreNextScreenOff = false
+            ignoreNextScreenOff.set(false)
             AppPrefs.recordTrigger(appCtx, "Skipped: AOD already visible")
             return
         }
 
         val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        if (ignoreNextScreenOff && km.isKeyguardLocked) {
-            ignoreNextScreenOff = false
+        if (ignoreNextScreenOff.compareAndSet(true, false) && km.isKeyguardLocked) {
             return
         }
-        ignoreNextScreenOff = false
 
+        val cooldownMs = RemoteConfigManager.getAodCooldownMs(appCtx)
         val now = SystemClock.elapsedRealtime()
-        if (now - lastTriggerElapsedMs < DEBOUNCE_MS) return
+        if (now - lastTriggerElapsedMs < cooldownMs) return
+        if (!launchInFlight.compareAndSet(false, true)) return
         lastTriggerElapsedMs = now
 
         if (AppPrefs.isPocketModeEnabled(appCtx)) {
-            ProximityGuard.isCoveredAsync(appCtx) { covered ->
+            PocketGuard.isCoveredAsync(appCtx) { covered ->
                 if (covered) {
+                    launchInFlight.set(false)
                     AppPrefs.recordTrigger(appCtx, "Skipped: pocket detected")
                 } else {
                     scheduleAodLaunch(appCtx)
@@ -112,12 +118,16 @@ class ScreenMonitorService : Service() {
     private fun scheduleAodLaunch(appCtx: Context) {
         pendingLaunchRunnable?.let { handler.removeCallbacks(it) }
 
+        val delayMs = RemoteConfigManager.getAodLaunchDelayMs(appCtx).takeIf { it > 0L }
+            ?: OEMProfileResolver.current().defaultAodLaunchDelayMs
+
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
         val cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ModeGuardAOD:HandoffCpu")
         cpuLock.setReferenceCounted(false)
         try {
             cpuLock.acquire(2_500L)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            ObservabilityManager.recordNonFatal(appCtx, "wakelock_cpu", e)
         }
 
         val runnable = Runnable {
@@ -140,7 +150,8 @@ class ScreenMonitorService : Service() {
                 screenLock.setReferenceCounted(false)
                 try {
                     screenLock.acquire(2_000L)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    ObservabilityManager.recordNonFatal(appCtx, "wakelock_screen", e)
                 }
 
                 val mode = DndController.getCurrentMode(appCtx)
@@ -157,7 +168,9 @@ class ScreenMonitorService : Service() {
                 AppPrefs.recordTrigger(appCtx, "Shown ($mode)")
             } catch (e: Exception) {
                 AppPrefs.recordTrigger(appCtx, "Launch failed: ${e.javaClass.simpleName}")
+                ObservabilityManager.recordNonFatal(appCtx, "aod_launch", e)
             } finally {
+                launchInFlight.set(false)
                 try {
                     if (cpuLock.isHeld) cpuLock.release()
                 } catch (_: Exception) {
@@ -165,12 +178,13 @@ class ScreenMonitorService : Service() {
             }
         }
         pendingLaunchRunnable = runnable
-        handler.postDelayed(runnable, LAUNCH_DELAY_MS)
+        handler.postDelayed(runnable, delayMs)
     }
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        ObservabilityManager.setServiceRunning(this, true)
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
 
@@ -192,6 +206,8 @@ class ScreenMonitorService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        launchInFlight.set(false)
+        ObservabilityManager.setServiceRunning(this, false)
         pendingLaunchRunnable?.let { handler.removeCallbacks(it) }
         try {
             unregisterReceiver(systemReceiver)
@@ -203,8 +219,7 @@ class ScreenMonitorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun updateNotification() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification())
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun createNotificationChannel() {
@@ -253,21 +268,18 @@ class ScreenMonitorService : Service() {
     companion object {
         private const val CHANNEL_ID = "modeguard_aod_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val DEBOUNCE_MS = 500L
-        private const val LAUNCH_DELAY_MS = 120L
         private const val SELF_WAKE_WINDOW_MS = 2_000L
 
         @Volatile
         var isRunning = false
 
-        @Volatile
-        var ignoreNextScreenOff = false
+        private val ignoreNextScreenOff = AtomicBoolean(false)
 
         @Volatile
         var lastAodLaunchElapsedMs = 0L
 
         fun markAodDismissedWhileLocked() {
-            ignoreNextScreenOff = true
+            ignoreNextScreenOff.set(true)
         }
     }
 }

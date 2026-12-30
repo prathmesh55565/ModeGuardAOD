@@ -13,7 +13,7 @@ if (hasGoogleServices) {
 
 android {
     namespace = "com.modeguard.aod"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.modeguard.aod"

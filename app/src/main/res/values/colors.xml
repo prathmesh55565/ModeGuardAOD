@@ -1,20 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_pure_black">#FF000000</color>
-    <color name="bg_surface">#FF0B0E14</color>
-    <color name="bg_surface_elevated">#FF131823</color>
-    <color name="stroke_subtle">#FF1F2737</color>
+    <!-- Anti Gravity Light Mode — Warm Alabaster -->
+    <color name="ag_canvas">#FFF6F6F4</color>
+    <color name="ag_surface">#FFFFFFFF</color>
+    <color name="ag_surface_subtle">#FFEDEDE9</color>
+    <color name="ag_surface_pressed">#FFE3E3DE</color>
+    <color name="ag_hairline">#1A111318</color>
+    <color name="ag_dock_bg">#F7FFFFFF</color>
+    <color name="ag_dock_stroke">#12111318</color>
 
-    <color name="text_primary">#FFF8FAFC</color>
-    <color name="text_secondary">#FF94A3B8</color>
-    <color name="text_muted">#FF64748B</color>
+    <color name="ag_ink_primary">#FF111318</color>
+    <color name="ag_ink_secondary">#FF64748B</color>
+    <color name="ag_ink_tertiary">#FF94A3B8</color>
+    <color name="ag_ink_on_accent">#FFFFFFFF</color>
 
-    <color name="accent_brand">#FF38BDF8</color>
-    <color name="accent_brand_soft">#1F38BDF8</color>
-    <color name="pro_gold">#FFF59E0B</color>
+    <!-- Single Semantic Active-Mode Accents -->
+    <color name="mode_ring">#FF10B981</color>
+    <color name="mode_ring_tint">#1A10B981</color>
+    <color name="mode_vibrate">#FFD97706</color>
+    <color name="mode_vibrate_tint">#1AD97706</color>
+    <color name="mode_silent">#FFEF4444</color>
+    <color name="mode_silent_tint">#1AEF4444</color>
+    <color name="mode_dnd">#FF6366F1</color>
+    <color name="mode_dnd_tint">#1A6366F1</color>
 
-    <color name="mode_ring">#FF34D399</color>
-    <color name="mode_vibrate">#FFFBBF24</color>
-    <color name="mode_silent">#FFF87171</color>
-    <color name="mode_dnd">#FFA78BFA</color>
+    <!-- AMOLED Void for AOD Overlay -->
+    <color name="ag_pure_black">#FF000000</color>
+    <color name="ag_aod_clock">#B8FFFFFF</color>
+    <color name="ag_aod_date">#80FFFFFF</color>
+    <color name="ag_aod_label">#A6FFFFFF</color>
+    <color name="ag_aod_track">#1FFFFFFF</color>
+
+    <!-- Legacy aliases kept for widget/notification icon tint safety -->
+    <color name="bg_pure_black">@color/ag_pure_black</color>
+    <color name="text_primary">@color/ag_ink_primary</color>
+    <color name="text_secondary">@color/ag_ink_secondary</color>
+    <color name="text_muted">@color/ag_ink_tertiary</color>
+    <color name="accent_brand">@color/ag_ink_primary</color>
+    <color name="pro_gold">@color/mode_vibrate</color>
 </resources>

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/ag_surface"
+    android:orientation="vertical"
+    android:paddingStart="24dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="24dp"
+    android:paddingBottom="28dp">
+
+    <!-- Drag handle -->
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:background="@drawable/ag_segment_track" />
+
+    <TextView
+        android:id="@+id/sheet_account_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:text="@string/account_trial_active"
+        android:textAppearance="@style/TextAppearance.AG.Header" />
+
+    <TextView
+        android:id="@+id/sheet_account_subtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Priority breakthrough, 10s lock cue, and home widget included."
+        android:textAppearance="@style/TextAppearance.AG.Body" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/sheet_btn_subscribe"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginTop="22dp"
+        android:elevation="0dp"
+        android:stateListAnimator="@null"
+        android:text="@string/account_subscribe"
+        android:textAllCaps="false"
+        android:textColor="@color/ag_ink_on_accent"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        app:backgroundTint="@color/ag_ink_primary"
+        app:cornerRadius="999dp"
+        app:elevation="0dp" />
+
+    <TextView
+        android:id="@+id/sheet_btn_restore"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="8dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:text="@string/account_restore"
+        android:textColor="@color/ag_ink_secondary"
+        android:textSize="14sp" />
+
+</LinearLayout>

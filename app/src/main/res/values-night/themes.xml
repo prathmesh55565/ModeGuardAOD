@@ -1,0 +1,25 @@
+<resources>
+    <style name="Theme.ModeGuardAOD" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/ag_ink_primary</item>
+        <item name="colorOnPrimary">@color/ag_ink_on_accent</item>
+        <item name="colorSecondary">@color/ag_ink_secondary</item>
+        <item name="colorSurface">@color/ag_canvas</item>
+        <item name="colorOnSurface">@color/ag_ink_primary</item>
+        <item name="android:windowBackground">@color/ag_canvas</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:textColorPrimary">@color/ag_ink_primary</item>
+        <item name="android:textColorSecondary">@color/ag_ink_secondary</item>
+        <item name="elevationOverlayEnabled">false</item>
+    </style>
+
+    <style name="Theme.ModeGuardAOD.Overlay" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/ag_pure_black</item>
+        <item name="android:statusBarColor">@color/ag_pure_black</item>
+        <item name="android:navigationBarColor">@color/ag_pure_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

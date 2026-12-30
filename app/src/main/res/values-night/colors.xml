@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Anti Gravity Dark Mode — Deep Obsidian -->
+    <color name="ag_canvas">#FF050507</color>
+    <color name="ag_surface">#FF0E1015</color>
+    <color name="ag_surface_subtle">#FF151821</color>
+    <color name="ag_surface_pressed">#FF1E222E</color>
+    <color name="ag_hairline">#1CFFFFFF</color>
+    <color name="ag_dock_bg">#F20E1015</color>
+    <color name="ag_dock_stroke">#14FFFFFF</color>
+
+    <color name="ag_ink_primary">#FFF8FAFC</color>
+    <color name="ag_ink_secondary">#FF94A3B8</color>
+    <color name="ag_ink_tertiary">#FF64748B</color>
+    <color name="ag_ink_on_accent">#FF050507</color>
+
+    <!-- Single Semantic Active-Mode Accents -->
+    <color name="mode_ring">#FF10B981</color>
+    <color name="mode_ring_tint">#2210B981</color>
+    <color name="mode_vibrate">#FFD97706</color>
+    <color name="mode_vibrate_tint">#22D97706</color>
+    <color name="mode_silent">#FFEF4444</color>
+    <color name="mode_silent_tint">#22EF4444</color>
+    <color name="mode_dnd">#FF6366F1</color>
+    <color name="mode_dnd_tint">#226366F1</color>
+
+    <!-- AMOLED Void for AOD Overlay -->
+    <color name="ag_pure_black">#FF000000</color>
+    <color name="ag_aod_clock">#B8FFFFFF</color>
+    <color name="ag_aod_date">#7AFFFFFF</color>
+    <color name="ag_aod_label">#A6FFFFFF</color>
+    <color name="ag_aod_track">#1FFFFFFF</color>
+
+    <!-- Legacy aliases kept for widget/notification icon tint safety -->
+    <color name="bg_pure_black">@color/ag_pure_black</color>
+    <color name="text_primary">@color/ag_ink_primary</color>
+    <color name="text_secondary">@color/ag_ink_secondary</color>
+    <color name="text_muted">@color/ag_ink_tertiary</color>
+    <color name="accent_brand">@color/ag_ink_primary</color>
+    <color name="pro_gold">@color/mode_vibrate</color>
+</resources>

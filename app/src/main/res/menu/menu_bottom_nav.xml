@@ -2,12 +2,12 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:id="@+id/nav_home"
-        android:icon="@drawable/ic_nav_home"
-        android:title="@string/tab_home" />
+        android:icon="@drawable/ic_nav_modes"
+        android:title="@string/tab_modes" />
     <item
         android:id="@+id/nav_vip"
-        android:icon="@drawable/ic_vip"
-        android:title="@string/tab_vip" />
+        android:icon="@drawable/ic_nav_people"
+        android:title="@string/tab_people" />
     <item
         android:id="@+id/nav_setup"
         android:icon="@drawable/ic_nav_setup"

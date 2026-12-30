@@ -7,37 +7,39 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
 import android.text.InputType
+import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.modeguard.aod.R
-import com.modeguard.aod.core.DndController
-import com.modeguard.aod.core.GuardMode
 import com.modeguard.aod.core.PermissionHelper
 import com.modeguard.aod.core.VipAlertPlayer
 import com.modeguard.aod.data.AppPrefs
+import com.modeguard.aod.data.PhoneUtils
+import com.modeguard.aod.data.QuietHours
+import com.modeguard.aod.data.VipContact
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
+import org.json.JSONObject
 
 class VipFragment : Fragment(), RefreshableTab {
 
-    private lateinit var switchTotalSilent: MaterialSwitch
-    private lateinit var switchVipBypass: MaterialSwitch
-    private lateinit var vipBypassDesc: TextView
+    private lateinit var avatarsDynamic: LinearLayout
+    private lateinit var emptyState: View
+    private lateinit var allowDndDesc: TextView
+    private lateinit var switchBypassDnd: MaterialSwitch
     private lateinit var switchVipEnabled: MaterialSwitch
     private lateinit var switchRepeatCaller: MaterialSwitch
-    private lateinit var vipListHeader: TextView
-    private lateinit var vipContainer: LinearLayout
-    private lateinit var vipEmpty: TextView
+    private lateinit var switchQuietHours: MaterialSwitch
+    private lateinit var recentContainer: LinearLayout
+    private lateinit var recentEmpty: TextView
 
     private var suppress = false
 
@@ -60,26 +62,22 @@ class VipFragment : Fragment(), RefreshableTab {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val host = requireActivity() as MainActivity
 
-        switchTotalSilent = view.findViewById(R.id.switch_total_silent_dnd)
-        switchVipBypass = view.findViewById(R.id.switch_vip_bypass_dnd)
-        vipBypassDesc = view.findViewById(R.id.vip_bypass_desc)
+        avatarsDynamic = view.findViewById(R.id.vip_avatars_dynamic)
+        emptyState = view.findViewById(R.id.vip_empty_state)
+        allowDndDesc = view.findViewById(R.id.vip_allow_dnd_desc)
+        switchBypassDnd = view.findViewById(R.id.switch_vip_bypass_dnd)
         switchVipEnabled = view.findViewById(R.id.switch_vip_enabled)
         switchRepeatCaller = view.findViewById(R.id.switch_repeat_caller)
-        vipListHeader = view.findViewById(R.id.vip_list_header)
-        vipContainer = view.findViewById(R.id.vip_contacts_container)
-        vipEmpty = view.findViewById(R.id.vip_empty_text)
+        switchQuietHours = view.findViewById(R.id.switch_quiet_hours)
+        recentContainer = view.findViewById(R.id.recent_breakthroughs_container)
+        recentEmpty = view.findViewById(R.id.recent_breakthroughs_empty)
 
-        switchTotalSilent.setOnCheckedChangeListener { _, checked ->
-            if (suppress) return@setOnCheckedChangeListener
-            if (checked && !host.requireProAccess("Total Silent DND")) {
-                resetSwitch(switchTotalSilent, false)
-                return@setOnCheckedChangeListener
-            }
-            val ok = host.applyMode(if (checked) GuardMode.TOTAL_DND else GuardMode.RING)
-            if (!ok && checked) resetSwitch(switchTotalSilent, false)
+        view.findViewById<View>(R.id.btn_add_vip).setOnClickListener {
+            if (!host.requireProAccess("Priority People")) return@setOnClickListener
+            showAddMethodDialog(host)
         }
 
-        switchVipBypass.setOnCheckedChangeListener { _, checked ->
+        switchBypassDnd.setOnCheckedChangeListener { _, checked ->
             if (suppress) return@setOnCheckedChangeListener
             AppPrefs.setVipBypassTotalSilent(host, checked)
             refreshUi()
@@ -88,7 +86,7 @@ class VipFragment : Fragment(), RefreshableTab {
 
         switchVipEnabled.setOnCheckedChangeListener { _, checked ->
             if (suppress) return@setOnCheckedChangeListener
-            if (checked && !host.requireProAccess("VIP Ringtone Override")) {
+            if (checked && !host.requireProAccess("Alarm Volume Override")) {
                 resetSwitch(switchVipEnabled, false)
                 return@setOnCheckedChangeListener
             }
@@ -99,7 +97,7 @@ class VipFragment : Fragment(), RefreshableTab {
 
         switchRepeatCaller.setOnCheckedChangeListener { _, checked ->
             if (suppress) return@setOnCheckedChangeListener
-            if (checked && !host.requireProAccess("Repeat Caller Breakthrough")) {
+            if (checked && !host.requireProAccess("Repeat Callers")) {
                 resetSwitch(switchRepeatCaller, false)
                 return@setOnCheckedChangeListener
             }
@@ -107,22 +105,18 @@ class VipFragment : Fragment(), RefreshableTab {
             if (checked && !PermissionHelper.hasPhone(host)) requestPhonePerms()
         }
 
-        view.findViewById<MaterialButton>(R.id.btn_pick_vip).setOnClickListener {
-            if (!host.requireProAccess("VIP Contacts")) return@setOnClickListener
-            try {
-                pickContactLauncher.launch(
-                    Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
-                )
-            } catch (_: Exception) {
-                showAddDialog(host)
-            }
+        switchQuietHours.setOnCheckedChangeListener { _, checked ->
+            if (suppress) return@setOnCheckedChangeListener
+            AppPrefs.setQuietHours(
+                host,
+                QuietHours(enabled = checked, startMinutes = 23 * 60, endMinutes = 7 * 60)
+            )
+            refreshUi()
         }
-        view.findViewById<MaterialButton>(R.id.btn_add_vip_manual).setOnClickListener {
-            if (host.requireProAccess("VIP Contacts")) showAddDialog(host)
-        }
-        view.findViewById<MaterialButton>(R.id.btn_test_vip_ringtone).setOnClickListener {
-            VipAlertPlayer.startAlert(host, "Test VIP", isTest = true, maxDurationMs = 5_000L)
-            host.toast("Playing your original phone ringtone (5s)")
+
+        view.findViewById<View>(R.id.btn_test_ring).setOnClickListener {
+            VipAlertPlayer.startAlert(host, "Test Priority Call", isTest = true, maxDurationMs = 5_000L)
+            host.toast("Playing 5s test ring")
         }
 
         refreshUi()
@@ -130,43 +124,149 @@ class VipFragment : Fragment(), RefreshableTab {
 
     override fun refreshUi() {
         val ctx = context ?: return
-        val bypass = AppPrefs.isVipBypassTotalSilent(ctx)
+        val host = activity as? MainActivity ?: return
 
+        val bypass = AppPrefs.isVipBypassTotalSilent(ctx)
         suppress = true
-        switchTotalSilent.isChecked = DndController.getCurrentMode(ctx) == GuardMode.TOTAL_DND
-        switchVipBypass.isChecked = bypass
+        switchBypassDnd.isChecked = bypass
         switchVipEnabled.isChecked = AppPrefs.isVipEnabled(ctx)
         switchRepeatCaller.isChecked = AppPrefs.isRepeatCallerEnabled(ctx)
+        switchQuietHours.isChecked = AppPrefs.getQuietHours(ctx).enabled
         suppress = false
 
-        vipBypassDesc.text = if (bypass) {
-            "ON: VIP calls play your original ringtone"
-        } else {
-            "OFF: Even VIP calls stay totally silent"
-        }
-        vipBypassDesc.setTextColor(
-            ContextCompat.getColor(ctx, if (bypass) R.color.mode_ring else R.color.text_secondary)
+        allowDndDesc.text = getString(
+            if (bypass) R.string.people_allow_dnd_on else R.string.people_allow_dnd_off
         )
 
         val contacts = AppPrefs.getVipContacts(ctx)
-        vipListHeader.text = "VIP CONTACTS (${contacts.size})"
-        vipContainer.removeAllViews()
-        vipEmpty.visibility = if (contacts.isEmpty()) View.VISIBLE else View.GONE
+        avatarsDynamic.removeAllViews()
+        emptyState.visibility = if (contacts.isEmpty()) View.VISIBLE else View.GONE
 
+        val now = System.currentTimeMillis()
         val inflater = LayoutInflater.from(ctx)
         contacts.forEach { contact ->
-            val row = inflater.inflate(R.layout.item_vip_contact, vipContainer, false)
-            row.findViewById<TextView>(R.id.vip_avatar).text =
-                contact.name.firstOrNull()?.uppercaseChar()?.toString() ?: "V"
-            row.findViewById<TextView>(R.id.vip_name).text = contact.name
-            row.findViewById<TextView>(R.id.vip_phone).text = contact.phone
-            row.findViewById<ImageButton>(R.id.vip_delete_btn).setOnClickListener {
-                AppPrefs.removeVipContact(ctx, contact.phone)
-                refreshUi()
-                (activity as? MainActivity)?.toast("Removed ${contact.name}")
-            }
-            vipContainer.addView(row)
+            val item = inflater.inflate(R.layout.item_vip_avatar, avatarsDynamic, false)
+            val initial = item.findViewById<TextView>(R.id.vip_avatar_initial)
+            val label = item.findViewById<TextView>(R.id.vip_avatar_label)
+            val snoozeDot = item.findViewById<View>(R.id.vip_snooze_dot)
+
+            initial.text = contact.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "V"
+            label.text = contact.name.trim().substringBefore(" ")
+            snoozeDot.visibility = if (contact.snoozeUntilMs > now) View.VISIBLE else View.GONE
+
+            item.setOnClickListener { showContactActions(host, contact) }
+            avatarsDynamic.addView(item)
         }
+
+        renderRecentBreakthroughs(ctx, contacts)
+    }
+
+    private fun renderRecentBreakthroughs(ctx: android.content.Context, vips: List<VipContact>) {
+        val region = PhoneUtils.detectDefaultRegion(ctx)
+        val entries = AppPrefs.getRecentCallsMap(ctx)
+            .flatMap { (number, times) -> times.map { ts -> number to ts } }
+            .sortedByDescending { it.second }
+            .take(2)
+
+        recentContainer.removeAllViews()
+        recentEmpty.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+
+        entries.forEachIndexed { idx, (number, ts) ->
+            val matchedName = vips.firstOrNull { PhoneUtils.matches(number, it.phoneE164, region) }?.name
+            val label = matchedName ?: number
+            val relTime = DateUtils.getRelativeTimeSpanString(ts).toString()
+
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                minimumHeight = (52 * resources.displayMetrics.density).toInt()
+            }
+            val nameView = TextView(ctx).apply {
+                text = label
+                textSize = 15f
+                setTextColor(ContextCompat.getColor(ctx, R.color.ag_ink_primary))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val timeView = TextView(ctx).apply {
+                text = relTime
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(ctx, R.color.ag_ink_tertiary))
+            }
+            row.addView(nameView)
+            row.addView(timeView)
+            recentContainer.addView(row)
+
+            if (idx == 0 && entries.size > 1) {
+                recentContainer.addView(View(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        (0.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+                    )
+                    setBackgroundColor(ContextCompat.getColor(ctx, R.color.ag_hairline))
+                })
+            }
+        }
+    }
+
+    private fun showAddMethodDialog(host: MainActivity) {
+        val options = arrayOf("Choose from Contacts", "Enter Phone Number")
+        MaterialAlertDialogBuilder(host)
+            .setTitle("Add Priority Person")
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    try {
+                        pickContactLauncher.launch(
+                            Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+                        )
+                    } catch (_: Exception) {
+                        showManualAddDialog(host)
+                    }
+                } else {
+                    showManualAddDialog(host)
+                }
+            }
+            .show()
+    }
+
+    private fun showContactActions(host: MainActivity, contact: VipContact) {
+        val now = System.currentTimeMillis()
+        val isSnoozed = contact.snoozeUntilMs > now
+        val options = if (isSnoozed) {
+            arrayOf("Resume priority alerts", "Remove")
+        } else {
+            arrayOf("Snooze 1 hour", "Remove")
+        }
+
+        MaterialAlertDialogBuilder(host)
+            .setTitle(contact.name)
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    val newSnooze = if (isSnoozed) 0L else now + 60L * 60L * 1000L
+                    updateContactSnooze(host, contact, newSnooze)
+                    host.toast(if (isSnoozed) "${contact.name} resumed" else "${contact.name} snoozed for 1 hour")
+                    refreshUi()
+                } else {
+                    AppPrefs.removeVipContact(host, contact.phone)
+                    refreshUi()
+                    host.toast("Removed ${contact.name}")
+                }
+            }
+            .show()
+    }
+
+    private fun updateContactSnooze(host: MainActivity, target: VipContact, snoozeUntilMs: Long) {
+        val now = System.currentTimeMillis()
+        val updated = AppPrefs.getVipContacts(host).map { c ->
+            if (c.phoneE164 == target.phoneE164) c.copy(snoozeUntilMs = snoozeUntilMs, updatedAt = now) else c
+        }
+        AppPrefs.replaceVipContactsFromRemote(host, updated)
+        val payload = JSONObject()
+            .put("displayName", target.name)
+            .put("phoneE164", target.phoneE164)
+            .put("snoozeUntilMs", snoozeUntilMs)
+            .put("updatedAt", now)
+            .toString()
+        AppPrefs.enqueueSyncItem(host, "vip_upsert", target.phoneE164, now, now, payload)
     }
 
     private fun resetSwitch(sw: MaterialSwitch, value: Boolean) {
@@ -190,48 +290,49 @@ class VipFragment : Fragment(), RefreshableTab {
         try {
             host.contentResolver.query(uri, cols, null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
-                    val name = c.getString(0) ?: "VIP"
+                    val name = c.getString(0) ?: "Priority"
                     val phone = c.getString(1) ?: ""
                     if (AppPrefs.addVipContact(host, name, phone)) {
                         refreshUi()
-                        host.toast("Added $name to VIPs")
+                        host.toast("Added $name")
                         if (!PermissionHelper.hasPhone(host)) requestPhonePerms()
                     } else {
-                        host.toast("Already saved or invalid number")
+                        host.toast("Already added or invalid number")
                     }
                 }
             }
         } catch (_: Exception) {
-            showAddDialog(host)
+            showManualAddDialog(host)
         }
     }
 
-    private fun showAddDialog(host: MainActivity) {
-        val container = LinearLayout(host).apply {
+    private fun showManualAddDialog(host: MainActivity) {
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val box = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(56, 28, 56, 8)
+            setPadding(pad, pad / 2, pad, 0)
         }
         val nameInput = EditText(host).apply {
-            hint = "Name (e.g., Mom, Dad)"
+            hint = "Name (e.g., Mummy, Papa)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
         }
         val phoneInput = EditText(host).apply {
             hint = "Phone number"
             inputType = InputType.TYPE_CLASS_PHONE
         }
-        container.addView(nameInput)
-        container.addView(phoneInput)
+        box.addView(nameInput)
+        box.addView(phoneInput)
 
         MaterialAlertDialogBuilder(host)
-            .setTitle("Add VIP Contact")
-            .setView(container)
+            .setTitle("Add Number")
+            .setView(box)
             .setPositiveButton("Add") { _, _ ->
                 if (AppPrefs.addVipContact(host, nameInput.text.toString(), phoneInput.text.toString())) {
                     refreshUi()
-                    host.toast("Added VIP contact")
+                    host.toast("Added to Priority People")
                     if (!PermissionHelper.hasPhone(host)) requestPhonePerms()
                 } else {
-                    host.toast("Enter a valid number (not already saved)")
+                    host.toast("Enter a valid number")
                 }
             }
             .setNegativeButton("Cancel", null)

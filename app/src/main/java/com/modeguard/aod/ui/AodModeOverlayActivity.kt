@@ -44,6 +44,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
     private lateinit var content: LinearLayout
     private lateinit var modeIcon: ImageView
     private lateinit var modeLabel: TextView
+    private lateinit var vipBadge: TextView
     private lateinit var progressBar: ProgressBar
 
     private val liveModeReceiver = object : BroadcastReceiver() {
@@ -56,9 +57,8 @@ class AodModeOverlayActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableWakeFlags()
 
-        // Ultra-low dim luminance for pure AMOLED calm.
         val lp = window.attributes
-        lp.screenBrightness = 0.14f
+        lp.screenBrightness = 0.16f
         window.attributes = lp
 
         setContentView(R.layout.activity_aod_overlay)
@@ -67,6 +67,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
         content = findViewById(R.id.aod_content)
         modeIcon = findViewById(R.id.aod_mode_icon)
         modeLabel = findViewById(R.id.aod_mode_label)
+        vipBadge = findViewById(R.id.aod_vip_badge)
         progressBar = findViewById(R.id.aod_progress)
 
         root.setOnClickListener { dismissAod() }
@@ -151,7 +152,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
         progressAnimator?.cancel()
         handler.removeCallbacks(autoDismissRunnable)
 
-        content.animate().alpha(0f).setDuration(350L).withEndAction {
+        content.animate().alpha(0f).setDuration(300L).withEndAction {
             disableWakeFlags()
             val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
             if (km.isKeyguardLocked) ScreenMonitorService.markAodDismissedWhileLocked()
@@ -163,12 +164,13 @@ class AodModeOverlayActivity : AppCompatActivity() {
 
     private fun refreshAndRestartTimer() {
         renderCurrentMode()
-        // Burn-in-safe off-center drift per launch.
+
+        // Classic off-center burn-in drift per launch.
         val density = resources.displayMetrics.density
-        content.translationX = Random.nextInt(-16, 48) * density
-        content.translationY = Random.nextInt(-24, 140) * density
+        content.translationX = Random.nextInt(-22, 23) * density
+        content.translationY = Random.nextInt(-48, 36) * density
         content.alpha = 0f
-        content.animate().alpha(1f).setDuration(420L).start()
+        content.animate().alpha(1f).setDuration(380L).start()
 
         progressAnimator?.cancel()
         progressBar.progress = 100
@@ -190,16 +192,18 @@ class AodModeOverlayActivity : AppCompatActivity() {
             GuardMode.TOTAL_DND -> Triple("TOTAL DND", R.drawable.ic_dnd, R.color.mode_dnd)
         }
 
-        val vipSuffix = when {
+        val accentColor = ContextCompat.getColor(this, colorRes)
+        modeIcon.setImageResource(iconRes)
+        modeIcon.imageTintList = ColorStateList.valueOf(accentColor)
+        modeLabel.text = label
+        modeLabel.setTextColor(accentColor)
+
+        vipBadge.text = when {
             mode == GuardMode.TOTAL_DND && !AppPrefs.isVipBypassTotalSilent(this) -> "ALL MUTED"
             AppPrefs.isVipEnabled(this) -> "VIP ON"
             else -> "VIP OFF"
         }
 
-        val accentColor = ContextCompat.getColor(this, colorRes)
-        modeIcon.setImageResource(iconRes)
-        modeIcon.imageTintList = ColorStateList.valueOf(accentColor)
-        modeLabel.text = "$label  ·  $vipSuffix"
         progressBar.progressTintList = ColorStateList.valueOf(accentColor)
     }
 

@@ -6,26 +6,29 @@
     android:layout_height="match_parent"
     android:background="@color/ag_pure_black">
 
-    <!-- Off-center burn-in-safe composition with zero buttons/clutter -->
+    <!-- Classic 10s AOD composition with off-center burn-in drift -->
     <LinearLayout
         android:id="@+id/aod_content"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|start"
-        android:layout_marginStart="40dp"
-        android:layout_marginTop="132dp"
-        android:gravity="start"
-        android:orientation="vertical">
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingStart="28dp"
+        android:paddingEnd="28dp">
 
         <TextClock
             android:id="@+id/aod_clock"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-thin"
+            android:fontFeatureSettings="tnum"
             android:format12Hour="hh:mm"
             android:format24Hour="HH:mm"
             android:includeFontPadding="false"
-            android:textAppearance="@style/TextAppearance.AG.ClockThin"
-            android:textColor="@color/ag_aod_clock" />
+            android:letterSpacing="-0.02"
+            android:textColor="@color/ag_aod_clock"
+            android:textSize="64sp" />
 
         <TextClock
             android:id="@+id/aod_date"
@@ -34,48 +37,60 @@
             android:layout_marginTop="4dp"
             android:format12Hour="EEE, d MMM"
             android:format24Hour="EEE, d MMM"
-            android:letterSpacing="0.02"
+            android:letterSpacing="0.03"
             android:textColor="@color/ag_aod_date"
             android:textSize="14sp" />
 
-        <LinearLayout
+        <ImageView
+            android:id="@+id/aod_mode_icon"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginTop="42dp"
+            android:contentDescription="Active mode"
+            android:src="@drawable/ic_silent"
+            app:tint="@color/mode_silent" />
+
+        <TextView
+            android:id="@+id/aod_mode_label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_marginTop="12dp"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.16"
+            android:text="SILENT"
+            android:textAllCaps="true"
+            android:textColor="@color/mode_silent"
+            android:textSize="28sp" />
 
-            <ImageView
-                android:id="@+id/aod_mode_icon"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:alpha="0.80"
-                android:contentDescription="Mode"
-                android:src="@drawable/ic_silent"
-                app:tint="@color/mode_silent" />
-
-            <TextView
-                android:id="@+id/aod_mode_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:letterSpacing="0.14"
-                android:text="SILENT  ·  VIP ON"
-                android:textAllCaps="true"
-                android:textColor="@color/ag_aod_label"
-                android:textSize="12sp"
-                android:fontFamily="sans-serif-medium" />
-        </LinearLayout>
-
-        <ProgressBar
-            android:id="@+id/aod_progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="112dp"
-            android:layout_height="1.5dp"
-            android:layout_marginTop="16dp"
-            android:max="100"
-            android:progress="100"
-            android:progressDrawable="@drawable/progress_aod" />
+        <TextView
+            android:id="@+id/aod_vip_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_pill_aod"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.10"
+            android:paddingStart="14dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="5dp"
+            android:text="VIP ON"
+            android:textAllCaps="true"
+            android:textColor="@color/ag_aod_label"
+            android:textSize="11sp" />
 
     </LinearLayout>
+
+    <!-- Thin countdown bar anchored cleanly at the bottom -->
+    <ProgressBar
+        android:id="@+id/aod_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="180dp"
+        android:layout_height="2dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="44dp"
+        android:max="100"
+        android:progress="100"
+        android:progressDrawable="@drawable/progress_aod" />
+
 </FrameLayout>

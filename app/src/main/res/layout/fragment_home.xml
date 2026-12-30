@@ -12,12 +12,12 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingStart="24dp"
+        android:paddingStart="20dp"
         android:paddingTop="20dp"
-        android:paddingEnd="24dp"
-        android:paddingBottom="108dp">
+        android:paddingEnd="20dp"
+        android:paddingBottom="124dp">
 
-        <!-- Top Bar: Brand + micro-tag on left; circular Account icon on right -->
+        <!-- Top Bar: Brand + P² micro-tag on left; circular Account icon on right -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -28,6 +28,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:paddingEnd="12dp"
                 android:orientation="vertical">
 
                 <TextView
@@ -37,13 +38,14 @@
                     android:textAppearance="@style/TextAppearance.AG.Header" />
 
                 <TextView
+                    android:id="@+id/home_brand_byline"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:letterSpacing="0.06"
+                    android:letterSpacing="0.02"
                     android:text="@string/brand_byline"
                     android:textColor="@color/ag_ink_tertiary"
-                    android:textSize="11sp" />
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <ImageButton
@@ -98,7 +100,7 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:minHeight="32dp" />
+            android:minHeight="28dp" />
 
         <!-- Centerpiece: Softly tinted circular active-mode indicator -->
         <LinearLayout
@@ -129,7 +131,7 @@
                 android:text="@string/mode_ring"
                 android:textAppearance="@style/TextAppearance.AG.Hero"
                 android:textColor="@color/mode_ring"
-                android:textSize="36sp" />
+                android:textSize="34sp" />
         </LinearLayout>
 
         <TextView
@@ -141,10 +143,10 @@
             android:text="Normal sound  •  10s lock cue armed"
             android:textAppearance="@style/TextAppearance.AG.Body" />
 
-        <!-- Segmented Mode Dock (Ring | Vibrate | Silent | DND) -->
+        <!-- Segmented Mode Dock (Ring | Vibrate | Silent | DND): 56dp outer -> exact 48dp touch targets -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="56dp"
             android:layout_marginTop="28dp"
             android:background="@drawable/ag_segment_track"
             android:gravity="center_vertical"
@@ -156,10 +158,20 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:autoSizeMaxTextSize="13sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
                 android:clickable="true"
+                android:ellipsize="end"
                 android:focusable="true"
                 android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
                 android:minHeight="48dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:singleLine="true"
                 android:text="@string/mode_ring_short"
                 android:textColor="@color/ag_ink_secondary"
                 android:textSize="13sp"
@@ -170,10 +182,20 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:autoSizeMaxTextSize="13sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
                 android:clickable="true"
+                android:ellipsize="end"
                 android:focusable="true"
                 android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
                 android:minHeight="48dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:singleLine="true"
                 android:text="@string/mode_vibrate_short"
                 android:textColor="@color/ag_ink_secondary"
                 android:textSize="13sp"
@@ -184,10 +206,20 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:autoSizeMaxTextSize="13sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
                 android:clickable="true"
+                android:ellipsize="end"
                 android:focusable="true"
                 android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
                 android:minHeight="48dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:singleLine="true"
                 android:text="@string/mode_silent_short"
                 android:textColor="@color/ag_ink_secondary"
                 android:textSize="13sp"
@@ -198,10 +230,20 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:autoSizeMaxTextSize="13sp"
+                android:autoSizeMinTextSize="10sp"
+                android:autoSizeStepGranularity="1sp"
+                android:autoSizeTextType="uniform"
                 android:clickable="true"
+                android:ellipsize="end"
                 android:focusable="true"
                 android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
                 android:minHeight="48dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:singleLine="true"
                 android:text="@string/mode_dnd_short"
                 android:textColor="@color/ag_ink_secondary"
                 android:textSize="13sp"
@@ -212,9 +254,9 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:minHeight="36dp" />
+            android:minHeight="28dp" />
 
-        <!-- Bottom Control Strip: hairline + single master switch + inline Preview -->
+        <!-- Bottom Control Strip: hairline + clean switch row (no Preview squeeze!) -->
         <View
             android:layout_width="match_parent"
             android:layout_height="0.5dp"
@@ -223,7 +265,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
             android:gravity="center_vertical"
             android:minHeight="56dp"
             android:orientation="horizontal">
@@ -232,6 +274,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:paddingEnd="16dp"
                 android:orientation="vertical">
 
                 <TextView
@@ -249,26 +292,27 @@
                     android:textAppearance="@style/TextAppearance.AG.Body" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/btn_preview_aod"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:paddingEnd="14dp"
-                android:text="@string/cue_preview"
-                android:textColor="@color/ag_ink_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switch_master_cue"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
         </LinearLayout>
+
+        <!-- Standalone Preview Action Button (separated cleanly from toggle switch) -->
+        <TextView
+            android:id="@+id/btn_preview_aod"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/ag_segment_track"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/cue_preview"
+            android:textColor="@color/ag_ink_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
     </LinearLayout>
 </ScrollView>

@@ -1,11 +1,7 @@
 package com.modeguard.aod.ui
 
-import android.app.NotificationManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.media.AudioManager
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -24,10 +20,11 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.modeguard.aod.R
 import com.modeguard.aod.core.AuthManager
-import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.EntitlementRepository
 import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.core.ModeFailureReason
 import com.modeguard.aod.core.PermissionHelper
+import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.core.SubscriptionManager
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.ScreenMonitorService
@@ -49,23 +46,15 @@ class MainActivity : AppCompatActivity() {
         private set
 
     private lateinit var bottomNav: BottomNavigationView
-    private var receiverRegistered = false
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    private val modeChangeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (DndController.shouldIgnoreSystemCallback("main_receiver", context.applicationContext)) {
-                return
-            }
-            refreshActiveTab()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applySavedThemeMode(this)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
+
+        RingerModeController.ensureInitialized(this)
 
         val root = findViewById<View>(R.id.main_root)
         val dockWrapper = findViewById<View>(R.id.floating_dock_wrapper)
@@ -109,24 +98,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!receiverRegistered) {
-            val filter = IntentFilter().apply {
-                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
-                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
-            }
-            ContextCompat.registerReceiver(this, modeChangeReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
-            receiverRegistered = true
-        }
+        val snapshot = RingerModeController.refreshSnapshot(this, source = "main_resume")
         refreshActiveTab()
-        ModeGuardWidgetProvider.refreshAll(this)
-    }
-
-    override fun onPause() {
-        if (receiverRegistered) {
-            try { unregisterReceiver(modeChangeReceiver) } catch (_: Exception) {}
-            receiverRegistered = false
-        }
-        super.onPause()
+        ModeGuardWidgetProvider.refreshFromSnapshot(this, snapshot)
     }
 
     override fun onDestroy() {
@@ -152,39 +126,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun applyMode(mode: GuardMode, callerSource: String = "home"): Boolean {
-        val ok = DndController.setModeVerified(
-            context = this,
-            mode = mode,
-            onSettled = { actualMode, matched ->
-                runOnUiThread {
-                    refreshActiveTab()
-                    if (!matched) {
-                        val msg = if ((mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
-                            DndController.isSystemDndActive(this)
-                        ) {
-                            "System DND stayed on — check DND schedule or alert slider"
-                        } else {
-                            "Couldn't switch — phone stayed on ${actualMode.name.replace('_', ' ')}"
-                        }
-                        toast(msg)
-                    }
-                }
-            },
-            callerSource = callerSource
-        )
-        if (!ok) {
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Allow Do Not Disturb Access")
-                .setMessage("Needed to switch into Silent or Total DND cleanly.")
-                .setPositiveButton("Open Settings") { _, _ ->
-                    startActivity(PermissionHelper.dndSettingsIntent())
-                }
-                .setNegativeButton("Not now", null)
-                .show()
+        if (RingerModeController.needsDndAccessNow(this, mode)) {
+            showDndAccessDialog()
             return false
         }
-        refreshActiveTab()
+
+        uiScope.launch {
+            val result = RingerModeController.applyMode(this@MainActivity, mode, callerSource)
+            refreshActiveTab()
+            if (!result.verified && result.reason != ModeFailureReason.CANCELLED) {
+                when (result.reason) {
+                    ModeFailureReason.DND_ACCESS_DENIED -> showDndAccessDialog()
+                    ModeFailureReason.OEM_FORCED_VIBRATE ->
+                        toast("Phone forced Vibrate instead of Silent — check DND policy or alert slider")
+                    ModeFailureReason.DND_FILTER_STUCK ->
+                        toast("System DND stayed on — check DND schedule or alert slider")
+                    else ->
+                        toast("Couldn't switch — phone stayed on ${result.appliedMode.name.replace('_', ' ')}")
+                }
+            }
+        }
         return true
+    }
+
+    private fun showDndAccessDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Allow Do Not Disturb Access")
+            .setMessage("Needed to switch into Silent or Total DND cleanly.")
+            .setPositiveButton("Open Settings") { _, _ ->
+                startActivity(PermissionHelper.dndSettingsIntent())
+            }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     fun setMonitorEnabled(enabled: Boolean): Boolean {

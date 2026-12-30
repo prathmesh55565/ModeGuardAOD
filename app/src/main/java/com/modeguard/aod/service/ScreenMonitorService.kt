@@ -20,22 +20,31 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.modeguard.aod.R
-import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.core.ModeSnapshot
 import com.modeguard.aod.core.OEMProfileResolver
 import com.modeguard.aod.core.ObservabilityManager
 import com.modeguard.aod.core.PocketGuard
 import com.modeguard.aod.core.RemoteConfigManager
+import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.ui.AodModeOverlayActivity
 import com.modeguard.aod.ui.MainActivity
 import com.modeguard.aod.widget.ModeGuardWidgetProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ScreenMonitorService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var modeObserverJob: Job? = null
     private val launchInFlight = AtomicBoolean(false)
     private var lastTriggerElapsedMs = 0L
     private var pendingLaunchRunnable: Runnable? = null
@@ -51,32 +60,24 @@ class ScreenMonitorService : Service() {
                         ignoreNextScreenOff.set(false)
                         lastTriggerElapsedMs = 0L
                     }
-                    updateNotification()
-                    ModeGuardWidgetProvider.refreshAll(context)
+                    val snapshot = RingerModeController.refreshSnapshot(context, source = "screen_on")
+                    updateNotification(snapshot)
+                    ModeGuardWidgetProvider.refreshFromSnapshot(context, snapshot)
                 }
 
                 Intent.ACTION_USER_PRESENT -> {
                     ignoreNextScreenOff.set(false)
                     lastTriggerElapsedMs = 0L
-                    updateNotification()
-                    ModeGuardWidgetProvider.refreshAll(context)
-                }
-
-                AudioManager.RINGER_MODE_CHANGED_ACTION,
-                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
-                    if (DndController.shouldIgnoreSystemCallback("service_receiver", context.applicationContext)) {
-                        return
-                    }
-                    updateNotification()
-                    ModeGuardWidgetProvider.refreshAll(context)
-                    ModeGuardWidgetProvider.refreshAllDelayed(context)
+                    val snapshot = RingerModeController.refreshSnapshot(context, source = "user_present")
+                    updateNotification(snapshot)
+                    ModeGuardWidgetProvider.refreshFromSnapshot(context, snapshot)
                 }
             }
         }
     }
 
     private fun handleScreenOff(appCtx: Context) {
-        ModeGuardWidgetProvider.refreshAll(appCtx)
+        ModeGuardWidgetProvider.refreshFromSnapshot(appCtx, RingerModeController.currentSnapshot)
 
         if (!AppPrefs.isMonitorDesired(appCtx)) {
             AppPrefs.recordTrigger(appCtx, "Skipped: monitor off")
@@ -156,7 +157,7 @@ class ScreenMonitorService : Service() {
                     ObservabilityManager.recordNonFatal(appCtx, "wakelock_screen", e)
                 }
 
-                val mode = DndController.getCurrentMode(appCtx)
+                val mode = RingerModeController.refreshSnapshot(appCtx, source = "aod_launch").mode
                 val overlayIntent = Intent(appCtx, AodModeOverlayActivity::class.java).apply {
                     addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -189,21 +190,28 @@ class ScreenMonitorService : Service() {
         activeInstance = WeakReference(this)
         ObservabilityManager.setServiceRunning(this, true)
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        val initialSnapshot = RingerModeController.ensureInitialized(this)
+        startForeground(NOTIFICATION_ID, buildNotification(initialSnapshot))
 
+        // Screen events only; ringer/DND broadcasts are observed solely by RingerModeController.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
-            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
-            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
         }
-        ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        modeObserverJob = serviceScope.launch {
+            RingerModeController.modeState.collect { snapshot ->
+                updateNotification(snapshot)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        updateNotification()
-        ModeGuardWidgetProvider.refreshAll(this)
+        val snapshot = RingerModeController.refreshSnapshot(this, source = "service_start")
+        updateNotification(snapshot)
+        ModeGuardWidgetProvider.refreshFromSnapshot(this, snapshot)
         return START_STICKY
     }
 
@@ -211,6 +219,9 @@ class ScreenMonitorService : Service() {
         isRunning = false
         activeInstance = null
         launchInFlight.set(false)
+        modeObserverJob?.cancel()
+        modeObserverJob = null
+        serviceScope.cancel()
         ObservabilityManager.setServiceRunning(this, false)
         pendingLaunchRunnable?.let { handler.removeCallbacks(it) }
         try {
@@ -222,8 +233,8 @@ class ScreenMonitorService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun updateNotification() {
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+    private fun updateNotification(snapshot: ModeSnapshot = RingerModeController.currentSnapshot) {
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(snapshot))
     }
 
     private fun createNotificationChannel() {
@@ -239,8 +250,8 @@ class ScreenMonitorService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
-        val mode = DndController.getCurrentMode(this)
+    private fun buildNotification(snapshot: ModeSnapshot): Notification {
+        val mode = snapshot.mode
         val modeText = when (mode) {
             GuardMode.RING -> "RING"
             GuardMode.VIBRATE -> "VIBRATE"
@@ -285,13 +296,13 @@ class ScreenMonitorService : Service() {
         @Volatile
         private var activeInstance: WeakReference<ScreenMonitorService>? = null
 
-        fun syncNotification() {
+        fun syncNotification(snapshot: ModeSnapshot = RingerModeController.currentSnapshot) {
             val instance = activeInstance?.get() ?: return
             if (!isRunning) return
             instance.handler.post {
                 if (isRunning) {
                     try {
-                        instance.updateNotification()
+                        instance.updateNotification(snapshot)
                     } catch (_: Exception) {
                     }
                 }

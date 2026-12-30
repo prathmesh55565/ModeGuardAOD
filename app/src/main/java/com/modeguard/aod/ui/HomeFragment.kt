@@ -16,11 +16,18 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.modeguard.aod.R
-import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.core.ModeSnapshot
 import com.modeguard.aod.core.PermissionHelper
+import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.ScreenMonitorService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class HomeFragment : Fragment(), RefreshableTab {
 
@@ -43,6 +50,8 @@ class HomeFragment : Fragment(), RefreshableTab {
 
     private var suppressSwitch = false
     private var recoveryAction: (() -> Unit)? = null
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var modeCollectorJob: Job? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
@@ -95,14 +104,41 @@ class HomeFragment : Fragment(), RefreshableTab {
             }
         }
 
-        refreshUi()
+        renderSnapshot(RingerModeController.currentSnapshot)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        modeCollectorJob?.cancel()
+        modeCollectorJob = uiScope.launch {
+            RingerModeController.modeState.collect { snapshot ->
+                renderSnapshot(snapshot)
+            }
+        }
+    }
+
+    override fun onStop() {
+        modeCollectorJob?.cancel()
+        modeCollectorJob = null
+        super.onStop()
+    }
+
+    override fun onDestroyView() {
+        modeCollectorJob?.cancel()
+        uiScope.cancel()
+        super.onDestroyView()
     }
 
     override fun refreshUi() {
+        renderSnapshot(RingerModeController.currentSnapshot)
+    }
+
+    private fun renderSnapshot(snapshot: ModeSnapshot) {
         val ctx = context ?: return
         val host = activity as? MainActivity ?: return
+        if (!isAdded) return
 
-        val mode = DndController.getCurrentMode(ctx)
+        val mode = snapshot.mode
         val cueArmed = AppPrefs.isMonitorDesired(ctx) && ScreenMonitorService.isRunning
         val cueSuffix = if (cueArmed) "10s lock cue armed" else "lock cue paused"
 
@@ -161,7 +197,7 @@ class HomeFragment : Fragment(), RefreshableTab {
         suppressSwitch = false
         cueSubtitle.text = getString(if (cueArmed) R.string.cue_status_ready else R.string.cue_status_off)
 
-        updateRecoveryPill(ctx, host)
+        updateRecoveryPill(ctx, host, snapshot)
     }
 
     private fun styleSegment(tab: TextView, active: Boolean, activeColorRes: Int) {
@@ -175,16 +211,15 @@ class HomeFragment : Fragment(), RefreshableTab {
         }
     }
 
-    private fun updateRecoveryPill(ctx: Context, host: MainActivity) {
+    private fun updateRecoveryPill(ctx: Context, host: MainActivity, snapshot: ModeSnapshot) {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val alarmZero = AppPrefs.isVipEnabled(ctx) &&
             am.getStreamVolume(AudioManager.STREAM_ALARM) == 0 &&
             am.getStreamMaxVolume(AudioManager.STREAM_ALARM) > 0
         val missing = PermissionHelper.checkAll(ctx).missingCount
 
-        val mode = DndController.getCurrentMode(ctx)
-        val systemDndStuck = (mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
-            DndController.isSystemDndActive(ctx)
+        val mode = snapshot.mode
+        val systemDndStuck = (mode == GuardMode.RING || mode == GuardMode.VIBRATE) && snapshot.isDnd
 
         when {
             alarmZero -> {

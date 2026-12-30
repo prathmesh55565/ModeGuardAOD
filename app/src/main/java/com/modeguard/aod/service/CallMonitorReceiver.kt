@@ -7,9 +7,9 @@ import android.telephony.TelephonyManager
 import com.modeguard.aod.core.CallRuleEngine
 import com.modeguard.aod.core.CallRuleInput
 import com.modeguard.aod.core.CallTransport
-import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.ObservabilityManager
 import com.modeguard.aod.core.RemoteConfigManager
+import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.core.VipAlertPlayer
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.data.PhoneUtils
@@ -51,7 +51,7 @@ class CallMonitorReceiver : BroadcastReceiver() {
                         incomingNumberRaw = incomingNumber,
                         defaultRegion = PhoneUtils.detectDefaultRegion(appCtx),
                         transport = CallTransport.PSTN_CELLULAR,
-                        currentMode = DndController.getCurrentMode(appCtx),
+                        currentMode = RingerModeController.refreshSnapshot(appCtx, "call_monitor").mode,
                         hasAccess = AppPrefs.hasAccess(appCtx),
                         vipEnabled = AppPrefs.isVipEnabled(appCtx),
                         allowVipInTotalDnd = AppPrefs.isVipBypassTotalSilent(appCtx),

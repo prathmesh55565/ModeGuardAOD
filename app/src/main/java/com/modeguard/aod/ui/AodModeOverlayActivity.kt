@@ -2,13 +2,9 @@ package com.modeguard.aod.ui
 
 import android.animation.ObjectAnimator
 import android.app.KeyguardManager
-import android.app.NotificationManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.res.ColorStateList
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,20 +21,26 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.modeguard.aod.R
-import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.core.ModeSnapshot
+import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.ScreenMonitorService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 class AodModeOverlayActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val autoDismissRunnable = Runnable { dismissAod() }
-    private val delayedRefresh1 = Runnable { renderCurrentMode() }
-    private val delayedRefresh2 = Runnable { renderCurrentMode() }
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var modeCollectorJob: Job? = null
     private var progressAnimator: ObjectAnimator? = null
-    private var receiverRegistered = false
     private var isDismissing = false
 
     private lateinit var content: LinearLayout
@@ -46,15 +48,6 @@ class AodModeOverlayActivity : AppCompatActivity() {
     private lateinit var modeLabel: TextView
     private lateinit var vipBadge: TextView
     private lateinit var progressBar: ProgressBar
-
-    private val liveModeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (DndController.shouldIgnoreSystemCallback("aod_receiver", context.applicationContext)) {
-                return
-            }
-            renderCurrentMode()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,38 +83,28 @@ class AodModeOverlayActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isCurrentlyVisible = true
-        if (!receiverRegistered) {
-            val filter = IntentFilter().apply {
-                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
-                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        renderSnapshot(RingerModeController.refreshSnapshot(this, source = "aod_resume"))
+        modeCollectorJob?.cancel()
+        modeCollectorJob = uiScope.launch {
+            RingerModeController.modeState.collect { snapshot ->
+                renderSnapshot(snapshot)
             }
-            ContextCompat.registerReceiver(this, liveModeReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
-            receiverRegistered = true
         }
-        renderCurrentMode()
-        handler.removeCallbacks(delayedRefresh1)
-        handler.removeCallbacks(delayedRefresh2)
-        handler.postDelayed(delayedRefresh1, 180L)
-        handler.postDelayed(delayedRefresh2, 480L)
     }
 
     override fun onPause() {
         isCurrentlyVisible = false
-        handler.removeCallbacks(delayedRefresh1)
-        handler.removeCallbacks(delayedRefresh2)
-        if (receiverRegistered) {
-            try { unregisterReceiver(liveModeReceiver) } catch (_: Exception) {}
-            receiverRegistered = false
-        }
+        modeCollectorJob?.cancel()
+        modeCollectorJob = null
         super.onPause()
     }
 
     override fun onDestroy() {
         isCurrentlyVisible = false
+        modeCollectorJob?.cancel()
+        uiScope.cancel()
         progressAnimator?.cancel()
         handler.removeCallbacks(autoDismissRunnable)
-        handler.removeCallbacks(delayedRefresh1)
-        handler.removeCallbacks(delayedRefresh2)
         super.onDestroy()
     }
 
@@ -166,7 +149,7 @@ class AodModeOverlayActivity : AppCompatActivity() {
     }
 
     private fun refreshAndRestartTimer() {
-        renderCurrentMode()
+        renderSnapshot(RingerModeController.currentSnapshot)
 
         // Classic off-center burn-in drift per launch.
         val density = resources.displayMetrics.density
@@ -186,8 +169,8 @@ class AodModeOverlayActivity : AppCompatActivity() {
         handler.postDelayed(autoDismissRunnable, DISPLAY_DURATION_MS)
     }
 
-    private fun renderCurrentMode() {
-        val mode = DndController.getCurrentMode(this)
+    private fun renderSnapshot(snapshot: ModeSnapshot) {
+        val mode = snapshot.mode
         val (label, iconRes, colorRes) = when (mode) {
             GuardMode.RING -> Triple("RING", R.drawable.ic_ring, R.color.mode_ring)
             GuardMode.VIBRATE -> Triple("VIBRATE", R.drawable.ic_vibrate, R.color.mode_vibrate)

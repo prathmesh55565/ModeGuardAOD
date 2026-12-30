@@ -23,7 +23,6 @@ import com.modeguard.aod.R
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.service.CallMonitorReceiver
 import com.modeguard.aod.ui.MainActivity
-import com.modeguard.aod.widget.ModeGuardWidgetProvider
 
 object VipAlertPlayer {
     const val ACTION_STOP_VIP_ALERT = "com.modeguard.aod.ACTION_STOP_VIP_ALERT"
@@ -48,18 +47,10 @@ object VipAlertPlayer {
         if (!isTest && isPlaying) return
         stop(appCtx)
 
-        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-        if (!isTest &&
-            nm.isNotificationPolicyAccessGranted &&
-            nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE
-        ) {
-            AppPrefs.setSavedPreviousFilter(appCtx, NotificationManager.INTERRUPTION_FILTER_NONE)
-            try {
-                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-            } catch (_: SecurityException) {
-            }
+        if (!isTest) {
+            RingerModeController.liftTotalDndForVip(appCtx, source = "vip_alert")
         }
 
         try {
@@ -205,15 +196,7 @@ object VipAlertPlayer {
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIFICATION_ID)
 
-        val prevFilter = AppPrefs.getSavedPreviousFilter(appCtx)
-        if (prevFilter != AppPrefs.NO_SAVED_FILTER && nm.isNotificationPolicyAccessGranted) {
-            try {
-                nm.setInterruptionFilter(prevFilter)
-            } catch (_: SecurityException) {
-            }
-            AppPrefs.setSavedPreviousFilter(appCtx, AppPrefs.NO_SAVED_FILTER)
-            ModeGuardWidgetProvider.refreshAllDelayed(appCtx)
-        }
+        RingerModeController.restoreDndAfterVip(appCtx, source = "vip_alert_stop")
     }
 
     private fun showStopNotification(context: Context, callerLabel: String, isTest: Boolean) {

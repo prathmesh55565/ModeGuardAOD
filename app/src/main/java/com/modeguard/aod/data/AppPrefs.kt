@@ -286,7 +286,6 @@ object AppPrefs {
             .put("themeMode", getThemeMode(context))
             .put("aodEnabled", isMonitorDesired(context))
             .put("aodDurationSec", getAodDurationSec(context))
-            .put("totalSilentDnd", isTotalSilentDnd(context))
             .put("allowVipInDnd", isVipBypassTotalSilent(context))
             .put("vipAlarmOverride", isVipEnabled(context))
             .put("repeatCallerEnabled", isRepeatCallerEnabled(context))
@@ -310,7 +309,6 @@ object AppPrefs {
         (remote["themeMode"] as? String)?.let { ed.putString(KEY_THEME_MODE, it) }
         (remote["aodEnabled"] as? Boolean)?.let { ed.putBoolean(KEY_MONITOR_DESIRED, it) }
         (remote["aodDurationSec"] as? Number)?.let { ed.putInt(KEY_AOD_DURATION_SEC, it.toInt()) }
-        (remote["totalSilentDnd"] as? Boolean)?.let { ed.putBoolean(KEY_TOTAL_SILENT_DND, it) }
         (remote["allowVipInDnd"] as? Boolean)?.let { ed.putBoolean(KEY_VIP_BYPASS_TOTAL_SILENT, it) }
         (remote["vipAlarmOverride"] as? Boolean)?.let { ed.putBoolean(KEY_VIP_ENABLED, it) }
         (remote["repeatCallerEnabled"] as? Boolean)?.let { ed.putBoolean(KEY_REPEAT_CALLER_ENABLED, it) }
@@ -358,7 +356,6 @@ object AppPrefs {
     fun setTotalSilentDnd(context: Context, value: Boolean) {
         if (isTotalSilentDnd(context) == value) return
         prefs(context).edit().putBoolean(KEY_TOTAL_SILENT_DND, value).apply()
-        bumpSettingsMutation(context)
     }
 
     fun isVipBypassTotalSilent(context: Context): Boolean =

@@ -19,7 +19,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.modeguard.aod.core.AuthManager
-import com.modeguard.aod.core.DndController
+import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.core.EntitlementRepository
 import com.modeguard.aod.core.ObservabilityManager
 import com.modeguard.aod.core.PermissionHelper
@@ -67,7 +67,7 @@ class SyncWorker(
     private fun runHealthWatchdog(ctx: Context) {
         val perms = PermissionHelper.checkAll(ctx)
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val mode = DndController.getCurrentMode(ctx)
+        val mode = RingerModeController.refreshSnapshot(ctx, "sync_worker").mode
         val alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
         val serviceAlive = ScreenMonitorService.isRunning
 
@@ -134,7 +134,7 @@ class SyncWorker(
                 val remoteUpdated = (remoteData?.get("updatedAt") as? Number)?.toLong() ?: 0L
                 if (remoteData != null &&
                     remoteUpdated > AppPrefs.getSettingsUpdatedAt(ctx) &&
-                    !DndController.isWithinSwitchCooldown()
+                    !RingerModeController.isWithinSelfEchoWindow()
                 ) {
                     AppPrefs.applyRemoteSettings(ctx, remoteData, remoteUpdated)
                 }

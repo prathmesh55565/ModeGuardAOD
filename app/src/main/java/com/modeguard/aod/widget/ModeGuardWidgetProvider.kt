@@ -13,10 +13,17 @@ import android.widget.RemoteViews
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.modeguard.aod.R
-import com.modeguard.aod.core.DndController
 import com.modeguard.aod.core.GuardMode
+import com.modeguard.aod.core.ModeFailureReason
+import com.modeguard.aod.core.ModeSnapshot
+import com.modeguard.aod.core.RingerModeController
 import com.modeguard.aod.data.AppPrefs
 import com.modeguard.aod.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ModeGuardWidgetProvider : AppWidgetProvider() {
 
@@ -25,7 +32,8 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        val views = buildViews(context)
+        val snapshot = RingerModeController.refreshSnapshot(context, source = "widget_update")
+        val views = buildViews(context, snapshot)
         appWidgetIds.forEach { appWidgetManager.updateAppWidget(it, views) }
     }
 
@@ -33,66 +41,75 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         val appCtx = context.applicationContext
         when (intent.action) {
-            ACTION_SET_RING -> applyModeWithVerify(appCtx, GuardMode.RING)
-            ACTION_SET_VIBRATE -> applyModeWithVerify(appCtx, GuardMode.VIBRATE)
-            ACTION_SET_SILENT -> applyModeWithVerify(appCtx, GuardMode.SILENT)
+            ACTION_SET_RING -> applyModeFromWidget(appCtx, GuardMode.RING)
+            ACTION_SET_VIBRATE -> applyModeFromWidget(appCtx, GuardMode.VIBRATE)
+            ACTION_SET_SILENT -> applyModeFromWidget(appCtx, GuardMode.SILENT)
             ACTION_TOGGLE_TOTAL_DND -> {
                 if (!AppPrefs.hasAccess(appCtx)) {
                     openMainActivity(appCtx, "Continue with Pro to use Total DND")
                     return
                 }
-                val current = DndController.getCurrentMode(appCtx)
+                val current = RingerModeController.refreshSnapshot(appCtx, source = "widget_tap").mode
                 val target = if (current == GuardMode.TOTAL_DND) GuardMode.RING else GuardMode.TOTAL_DND
-                applyModeWithVerify(appCtx, target)
+                applyModeFromWidget(appCtx, target)
             }
             ACTION_REFRESH -> refreshAll(appCtx)
         }
     }
 
-    private fun applyModeWithVerify(appCtx: Context, mode: GuardMode) {
+    private fun applyModeFromWidget(appCtx: Context, mode: GuardMode) {
+        if (RingerModeController.needsDndAccessNow(appCtx, mode)) {
+            refreshAll(appCtx)
+            openMainActivity(appCtx, "Allow Do Not Disturb access in Setup")
+            return
+        }
+
         val pendingResult = goAsync()
         var finished = false
+        val safetyRunnable = Runnable {
+            if (!finished) {
+                finished = true
+                refreshFromSnapshot(appCtx, RingerModeController.currentSnapshot)
+                try { pendingResult.finish() } catch (_: Exception) {}
+            }
+        }
         fun finishOnce() {
+            mainHandler.removeCallbacks(safetyRunnable)
             if (!finished) {
                 finished = true
                 try { pendingResult.finish() } catch (_: Exception) {}
             }
         }
 
-        // Paint quick feedback only for valid permitted transitions, then always reconcile with true OS state.
-        val started = DndController.setModeVerified(
-            context = appCtx,
-            mode = mode,
-            onSettled = { actualMode, matched ->
-                refreshAll(appCtx)
-                if (!matched) {
-                    val msg = if ((mode == GuardMode.RING || mode == GuardMode.VIBRATE) &&
-                        DndController.isSystemDndActive(appCtx)
-                    ) {
-                        "System DND stayed on — check DND schedule or alert slider"
-                    } else {
-                        "Couldn't switch mode — stays on ${actualMode.name.replace('_', ' ')}"
+        // Safety cap so goAsync() always releases cleanly.
+        mainHandler.postDelayed(safetyRunnable, 2_000L)
+
+        widgetScope.launch {
+            try {
+                val result = RingerModeController.applyMode(appCtx, mode, source = "widget")
+                refreshFromSnapshot(appCtx, RingerModeController.currentSnapshot)
+                if (!result.verified && result.reason != ModeFailureReason.CANCELLED) {
+                    val msg = when (result.reason) {
+                        ModeFailureReason.DND_ACCESS_DENIED ->
+                            "Allow Do Not Disturb access in Setup"
+                        ModeFailureReason.OEM_FORCED_VIBRATE ->
+                            "Phone forced Vibrate instead of Silent — check DND policy or alert slider"
+                        ModeFailureReason.DND_FILTER_STUCK ->
+                            "System DND stayed on — check DND schedule or alert slider"
+                        else ->
+                            "Couldn't switch mode — stays on ${result.appliedMode.name.replace('_', ' ')}"
                     }
-                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                        if (result.reason == ModeFailureReason.DND_ACCESS_DENIED) {
+                            openMainActivity(appCtx, msg)
+                        }
+                    }
                 }
+            } finally {
                 finishOnce()
-            },
-            onCancelled = { finishOnce() },
-            callerSource = "widget"
-        )
-
-        if (!started) {
-            refreshAll(appCtx)
-            openMainActivity(appCtx, "Allow Do Not Disturb access in Setup")
-            finishOnce()
-            return
+            }
         }
-
-        // Safety cap so goAsync() always releases cleanly after single atomic apply + verify.
-        mainHandler.postDelayed({
-            refreshAll(appCtx)
-            finishOnce()
-        }, 1_500L)
     }
 
     private fun openMainActivity(context: Context, message: String) {
@@ -112,31 +129,26 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "com.modeguard.aod.widget.REFRESH"
 
         private val mainHandler = Handler(Looper.getMainLooper())
-        private var pendingRefresh: Runnable? = null
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        fun refreshAll(context: Context, overrideMode: GuardMode? = null) {
+        fun refreshAll(context: Context) {
+            val appCtx = context.applicationContext
+            val snapshot = RingerModeController.refreshSnapshot(appCtx, source = "widget_refresh")
+            refreshFromSnapshot(appCtx, snapshot)
+        }
+
+        fun refreshFromSnapshot(context: Context, snapshot: ModeSnapshot) {
             val appCtx = context.applicationContext
             val manager = AppWidgetManager.getInstance(appCtx)
             val ids = manager.getAppWidgetIds(ComponentName(appCtx, ModeGuardWidgetProvider::class.java))
             if (ids.isEmpty()) return
-            val views = buildViews(appCtx, overrideMode)
+            val views = buildViews(appCtx, snapshot)
             ids.forEach { manager.updateAppWidget(it, views) }
         }
 
-        fun refreshAllDelayed(context: Context, delayMs: Long = 350L) {
-            val appCtx = context.applicationContext
-            pendingRefresh?.let { mainHandler.removeCallbacks(it) }
-            val task = Runnable {
-                pendingRefresh = null
-                refreshAll(appCtx)
-            }
-            pendingRefresh = task
-            mainHandler.postDelayed(task, delayMs)
-        }
-
-        private fun buildViews(context: Context, overrideMode: GuardMode? = null): RemoteViews {
+        private fun buildViews(context: Context, snapshot: ModeSnapshot): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_modeguard)
-            val mode = overrideMode ?: DndController.getCurrentMode(context)
+            val mode = snapshot.mode
             val hasAccess = AppPrefs.hasAccess(context)
             val vipEnabled = AppPrefs.isVipEnabled(context)
             val vipBypass = AppPrefs.isVipBypassTotalSilent(context)

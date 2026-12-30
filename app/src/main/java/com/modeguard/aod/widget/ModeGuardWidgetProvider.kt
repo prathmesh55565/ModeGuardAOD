@@ -79,11 +79,11 @@ class ModeGuardWidgetProvider : AppWidgetProvider() {
             return
         }
 
-        // Safety cap so goAsync() always releases cleanly even if a rapid tap superseded this token.
+        // Safety cap so goAsync() always releases cleanly after 2-phase exit-DND + retries.
         mainHandler.postDelayed({
             refreshAll(appCtx)
             finishOnce()
-        }, 1_100L)
+        }, 2_200L)
     }
 
     private fun openMainActivity(context: Context, message: String) {
